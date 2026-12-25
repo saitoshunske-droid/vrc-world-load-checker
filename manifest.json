@@ -1,0 +1,6 @@
+{
+  "version": "3.0.8",
+  "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
+  "sha256": "c433e536f2a33d8f3ce5d7fc72d3812adb6c912c1afdf492c1a6e5041c372e0c",
+  "notes": "計測範囲拡大・検出追加・UI改善・自動更新堅牢化（v3.0.1〜3.0.8）"
+}
