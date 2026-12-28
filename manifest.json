@@ -1,6 +1,6 @@
 {
-  "version": "3.0.8",
+  "version": "3.8.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "c433e536f2a33d8f3ce5d7fc72d3812adb6c912c1afdf492c1a6e5041c372e0c",
-  "notes": "計測範囲拡大・検出追加・UI改善・自動更新堅牢化（v3.0.1〜3.0.8）"
+  "sha256": "e6c054e2d08321dd81bffbb783929db7ef5632df1fd0b9880b9f03d816f1c555",
+  "notes": "シリーズ化: Nautilus-IIブランド統一、グレード目安、差分永続化、検出追加、姉妹ツール3本追加"
 }
