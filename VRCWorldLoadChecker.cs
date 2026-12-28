@@ -1,6 +1,6 @@
-// VRCWorldLoadChecker.cs  v3.0.8
+// VRCWorldLoadChecker.cs  v3.8.0
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
-// 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nagi > World Load Checker
+// 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
 //
 // v3の改善点: 自動更新（マニフェスト照合+SHA256検証+自己置換+ロールバック）、メッシュ統計キャッシュ、
@@ -37,8 +37,10 @@ public class VRCWorldLoadChecker : EditorWindow
         public bool Active;
     }
 
-    public const string ToolVersion = "3.0.8";
+    public const string ToolVersion = "3.8.0";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
+    private const string DefaultManifestUrl =
+        "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
     private const string AutoApplyKey = "VRCWorldLoadChecker.AutoApply";
     private const string LastCheckKey = "VRCWorldLoadChecker.LastCheckUtc";
 
@@ -53,6 +55,7 @@ public class VRCWorldLoadChecker : EditorWindow
 
     private Vector2 _scroll;
     private string _filter = "";
+    private bool _selectedOnly;
     private bool _showTop = true, _showIssues = true, _showTextures = true, _showMaterials = true;
     private const string MeshTrisThresholdKey = "VRCWorldLoadChecker.MeshTrisThreshold";
     private const string TextureSizeThresholdKey = "VRCWorldLoadChecker.TextureSizeThreshold";
@@ -71,7 +74,7 @@ public class VRCWorldLoadChecker : EditorWindow
     private readonly List<(Texture tex, long bytes)> _topTextures = new List<(Texture, long)>();
     private readonly List<(Material mat, int slots)> _topMaterials = new List<(Material, int)>();
 
-    [MenuItem("Tools/Nagi/World Load Checker")]
+    [MenuItem("Tools/Nautilus-II/World Load Checker")]
     public static void Open()
     {
         GetWindow<VRCWorldLoadChecker>("World Load Checker");
@@ -80,7 +83,7 @@ public class VRCWorldLoadChecker : EditorWindow
     private void OnEnable()
     {
         // 起動時の自動チェック（24時間に1回まで、マニフェストURL設定時のみ）
-        string url = EditorPrefs.GetString(ManifestUrlKey, "");
+        string url = EditorPrefs.GetString(ManifestUrlKey, DefaultManifestUrl);
         if (string.IsNullOrEmpty(url)) return;
         long last = 0;
         long.TryParse(EditorPrefs.GetString(LastCheckKey, "0"), out last);
@@ -92,20 +95,31 @@ public class VRCWorldLoadChecker : EditorWindow
 
     private void OnGUI()
     {
-        EditorGUILayout.LabelField($"ワールド負荷チェック  v{ToolVersion}", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField($"ワールド負荷チェック  v{ToolVersion}  by NautilusⅡ", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(
             "開いているシーン全体を集計します。SDKのパフォーマンスランクが「合計」なのに対して、" +
             "こちらは「どのオブジェクトが重いか」を特定するためのものです。",
             MessageType.Info);
 
+        _selectedOnly = EditorGUILayout.Toggle("選択オブジェクト配下のみ", _selectedOnly);
         if (GUILayout.Button("シーンをスキャン", GUILayout.Height(28)))
         {
             Scan();
         }
 
+        if (!string.IsNullOrEmpty(_report) && GUILayout.Button("要約だけコピー"))
+        {
+            string[] lines = _report.Split('\n');
+            int take = Math.Min(5, lines.Length);
+            EditorGUIUtility.systemCopyBuffer = string.Join("\n", lines, 0, take);
+        }
         if (!string.IsNullOrEmpty(_report) && GUILayout.Button("レポートをコピー"))
         {
             EditorGUIUtility.systemCopyBuffer = _report;
+        }
+        if (!string.IsNullOrEmpty(_report) && GUILayout.Button("レポートをファイル保存"))
+        {
+            ExportReport();
         }
         if (_topRenderers.Count > 0 && GUILayout.Button("Top一覧をCSV保存"))
         {
@@ -114,7 +128,7 @@ public class VRCWorldLoadChecker : EditorWindow
 
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("自動更新", EditorStyles.boldLabel);
-        string manifestUrl = EditorPrefs.GetString(ManifestUrlKey, "");
+        string manifestUrl = EditorPrefs.GetString(ManifestUrlKey, DefaultManifestUrl);
         string editedUrl = EditorGUILayout.TextField("マニフェストURL", manifestUrl);
         if (editedUrl != manifestUrl) EditorPrefs.SetString(ManifestUrlKey, editedUrl);
         bool autoApply = EditorPrefs.GetBool(AutoApplyKey, true);
@@ -232,8 +246,17 @@ public class VRCWorldLoadChecker : EditorWindow
 
     private void Scan()
     {
+        if (_prevVisibleTris < 0)
+        {
+            _prevVisibleTris = long.Parse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevTris", "-1"));
+            _prevDrawCalls = long.Parse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevDrawCalls", "-1"));
+        }
         Scene scene = EditorSceneManager.GetActiveScene();
-        var roots = scene.GetRootGameObjects();
+        GameObject[] roots = scene.GetRootGameObjects();
+        if (_selectedOnly && Selection.gameObjects != null && Selection.gameObjects.Length > 0)
+        {
+            roots = Selection.gameObjects;
+        }
 
         // 集計用
         int objectCount = 0, inactiveObjects = 0;
@@ -248,6 +271,7 @@ public class VRCWorldLoadChecker : EditorWindow
         int terrains = 0, cloths = 0, joints = 0, lodGroups = 0;
         int audio2d = 0, audioPlayOnAwake = 0, canvasWorld = 0, canvasOverlay = 0, animatorAlways = 0;
         int missingScripts = 0, graphicRaycasters = 0;
+        int postProcessVolumes = 0, pickups = 0, stations = 0, lightProbeGroups = 0, occlusionPortals = 0;
         int shadowCasters = 0, batchingStaticRenderers = 0;
         long particleMaxTotal = 0;
         long skinnedBones = 0, blendShapes = 0;
@@ -445,7 +469,12 @@ public class VRCWorldLoadChecker : EditorWindow
                     }
                     case ReflectionProbe probe:
                         reflectionProbes++;
-                        if (probe.mode == ReflectionProbeMode.Realtime) realtimeProbes++;
+                        if (probe.mode == ReflectionProbeMode.Realtime)
+                        {
+                            realtimeProbes++;
+                            if (active && _issues.Count < 200)
+                                _issues.Add(($"Realtime ReflectionProbe: {probe.name}", probe.gameObject));
+                        }
                         break;
                     case Terrain terrain:
                         terrains++;
@@ -470,6 +499,11 @@ public class VRCWorldLoadChecker : EditorWindow
                         else if (typeName == "GraphicRaycaster") graphicRaycasters++;
                         else if (typeName == "VRCMirrorReflection") mirrors++;
                         else if (typeName.Contains("VideoPlayer")) videoPlayers++;
+                        else if (typeName == "PostProcessVolume" || typeName == "Volume") postProcessVolumes++;
+                        else if (typeName == "VRC_Pickup") pickups++;
+                        else if (typeName == "VRC_Station") stations++;
+                        else if (typeName == "LightProbeGroup") lightProbeGroups++;
+                        else if (typeName == "OcclusionPortal" || typeName == "OcclusionArea") occlusionPortals++;
                         break;
                     }
                 }
@@ -599,6 +633,9 @@ public class VRCWorldLoadChecker : EditorWindow
         var sb = new StringBuilder();
         sb.AppendLine($"[要約] {scene.name}");
         sb.AppendLine($"近距離ポリゴン {trisVisibleEstimate:N0} / ドローコール推定 {drawCallEstimate:N0} / テクスチャ推定 {textureBytes / (1024f * 1024f):F0} MB / 気になる点 {_issues.Count} 件");
+        long assetBytesTotal = meshBytes + textureBytes + audioBytes + lightmapBytes;
+        sb.AppendLine($"アセット推定メモリ合計 {assetBytesTotal / (1024f * 1024f):F0} MB（メッシュ {meshBytes / (1024f * 1024f):F0} / テクスチャ {textureBytes / (1024f * 1024f):F0} / 音声 {audioBytes / (1024f * 1024f):F0} / ライトマップ {lightmapBytes / (1024f * 1024f):F0}）※ダウンロードサイズとは別");
+        sb.AppendLine("負荷グレード目安: " + EstimateGrade(trisVisibleEstimate, drawCallEstimate, textureBytes, realtimeLights, shadowLights));
         sb.AppendLine($"影キャスター {shadowCasters:N0} 件 ({shadowCasterTris:N0} tris を影描画でもう一度) / 透明スロット {transparentSlots:N0}");
         sb.AppendLine();
         sb.AppendLine($"シーン: {scene.name}");
@@ -638,6 +675,7 @@ public class VRCWorldLoadChecker : EditorWindow
         sb.AppendLine($"Animator: {animators:N0}（AlwaysAnimate {animatorAlways}）/ Canvas: {canvases:N0}（WorldSpace {canvasWorld} / Overlay {canvasOverlay}） / Terrain: {terrains:N0}（木 {terrainTrees:N0} 本 / heightmap最大 {terrainHeightmapMax}）");
         sb.AppendLine($"UdonBehaviour: {udonCount:N0} / ミラー: {mirrors} / 動画プレイヤー: {videoPlayers}");
         sb.AppendLine($"Missing Script: {missingScripts:N0} / GraphicRaycaster: {graphicRaycasters:N0}");
+        sb.AppendLine($"PostProcess Volume: {postProcessVolumes} / Pickup: {pickups} / Station: {stations} / LightProbeGroup: {lightProbeGroups} / Occlusion: {occlusionPortals}");
         sb.AppendLine();
         sb.AppendLine("[目安メモ] ※公式ランク基準ではなく、削る場所を探すための目安");
         if (trisVisibleEstimate > 1000000) sb.AppendLine("- 近距離ポリゴン数が100万超。Top一覧の上位から削減・LOD検討");
@@ -652,6 +690,8 @@ public class VRCWorldLoadChecker : EditorWindow
         if (mirrors > 0) sb.AppendLine("- ミラーあり。解像度と映すレイヤーの絞り込みを確認");
         if (udonCount > 100) sb.AppendLine("- UdonBehaviourが多い。Update系の頻度・統合を確認");
         if (missingScripts > 0) sb.AppendLine("- Missing Scriptがある。納品物にスクリプトが欠けていないか確認");
+        if (trisVisibleEstimate > 250000 || drawCallEstimate > 150)
+            sb.AppendLine("- Quest/Android対応を考える場合、この規模は削減が前提になる目安");
         if (textureBytes > 512L * 1024 * 1024) sb.AppendLine("- テクスチャ推定メモリが512MB超。解像度と圧縮形式を確認");
 
         if (_prevVisibleTris >= 0)
@@ -663,9 +703,29 @@ public class VRCWorldLoadChecker : EditorWindow
         }
         _prevVisibleTris = trisVisibleEstimate;
         _prevDrawCalls = drawCallEstimate;
+        EditorPrefs.SetString("VRCWorldLoadChecker.PrevTris", trisVisibleEstimate.ToString());
+        EditorPrefs.SetString("VRCWorldLoadChecker.PrevDrawCalls", drawCallEstimate.ToString());
 
         _report = sb.ToString();
         Repaint();
+    }
+
+    // 公式ランクの再現ではなく、削る優先度を掴むための粗い目安
+    private static string EstimateGrade(long tris, long drawCalls, long textureBytes,
+        int realtimeLights, int shadowLights)
+    {
+        int score = 0;
+        if (tris > 2000000) score += 3; else if (tris > 1000000) score += 2; else if (tris > 500000) score += 1;
+        if (drawCalls > 1000) score += 3; else if (drawCalls > 500) score += 2; else if (drawCalls > 250) score += 1;
+        long texMb = textureBytes / (1024 * 1024);
+        if (texMb > 1024) score += 3; else if (texMb > 512) score += 2; else if (texMb > 256) score += 1;
+        if (realtimeLights > 8) score += 2; else if (realtimeLights > 4) score += 1;
+        if (shadowLights > 2) score += 2; else if (shadowLights > 1) score += 1;
+        if (score >= 9) return "E（かなり重い。Top一覧から大きく削る段階）";
+        if (score >= 6) return "D（重い）";
+        if (score >= 4) return "C（やや重い）";
+        if (score >= 2) return "B（標準的）";
+        return "A（軽い）";
     }
 
     private static void AccumulateRenderer(
@@ -762,7 +822,7 @@ public class VRCWorldLoadChecker : EditorWindow
     private void CheckForUpdate(bool silent)
     {
         if (_updateInProgress) return;
-        string manifestUrl = EditorPrefs.GetString(ManifestUrlKey, "");
+        string manifestUrl = EditorPrefs.GetString(ManifestUrlKey, DefaultManifestUrl);
         if (string.IsNullOrEmpty(manifestUrl))
         {
             if (!silent) _updateStatus = "マニフェストURLが未設定です。";
@@ -956,6 +1016,15 @@ public class VRCWorldLoadChecker : EditorWindow
         {
             _updateStatus = $"ロールバックに失敗: {e.Message}";
         }
+    }
+
+    private void ExportReport()
+    {
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string path = EditorUtility.SaveFilePanel("レポートを保存", "",
+            "world-load-report-" + stamp + ".txt", "txt");
+        if (string.IsNullOrEmpty(path)) return;
+        File.WriteAllText(path, _report, new UTF8Encoding(true));
     }
 
     private void ExportCsv()
