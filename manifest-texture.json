@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCTextureAuditor.cs",
-  "sha256": "19d7b0e096c8a357a67f4b3646a638ce9ca06e47a6c196b930b33bab9bc114a3",
-  "notes": ""
+  "sha256": "6689e62c9165a1574de624ad470b8bc2fabe828063d56b469547d7c736478306",
+  "notes": "Android(Quest)向け上書きの検出、レポートファイル保存、自動更新堅牢化"
 }
