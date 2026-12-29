@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCAvatarLoadChecker.cs",
-  "sha256": "cfcc8473d2081a5f680d05616f9fdfe3e5b619ac014c70b906bb1226460595de",
-  "notes": ""
+  "sha256": "f9807ef0901c9ed1217480205944f40b5a37868f5b62cb103408b0621715041b",
+  "notes": "UpdateWhenOffscreen/RootBone未設定・重複メッシュ検出、絞り込みとCSV保存、自動更新堅牢化"
 }
