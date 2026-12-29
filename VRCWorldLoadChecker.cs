@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.8.0
+// VRCWorldLoadChecker.cs  v3.9.1
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -35,9 +35,10 @@ public class VRCWorldLoadChecker : EditorWindow
         public long Tris;
         public long Verts;
         public bool Active;
+        public bool Enabled;
     }
 
-    public const string ToolVersion = "3.8.0";
+    public const string ToolVersion = "3.9.1";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -125,6 +126,10 @@ public class VRCWorldLoadChecker : EditorWindow
         {
             ExportCsv();
         }
+        if (_issues.Count > 0 && GUILayout.Button("気になる点をCSV保存"))
+        {
+            ExportIssuesCsv();
+        }
 
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("自動更新", EditorStyles.boldLabel);
@@ -170,7 +175,7 @@ public class VRCWorldLoadChecker : EditorWindow
             foreach (var entry in _topRenderers)
             {
                 if (entry.Renderer == null) continue;
-                string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]");
+                string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]") + (entry.Enabled ? "" : "  [無効]");
                 if (!MatchesFilter(label)) continue;
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.LabelField($"{entry.Tris:N0} tris", GUILayout.Width(110));
@@ -248,14 +253,29 @@ public class VRCWorldLoadChecker : EditorWindow
     {
         if (_prevVisibleTris < 0)
         {
-            _prevVisibleTris = long.Parse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevTris", "-1"));
-            _prevDrawCalls = long.Parse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevDrawCalls", "-1"));
+            if (!long.TryParse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevTris", "-1"), out _prevVisibleTris))
+                _prevVisibleTris = -1;
+            if (!long.TryParse(EditorPrefs.GetString("VRCWorldLoadChecker.PrevDrawCalls", "-1"), out _prevDrawCalls))
+                _prevDrawCalls = -1;
         }
         Scene scene = EditorSceneManager.GetActiveScene();
         GameObject[] roots = scene.GetRootGameObjects();
         if (_selectedOnly && Selection.gameObjects != null && Selection.gameObjects.Length > 0)
         {
-            roots = Selection.gameObjects;
+            // 親子を両方選択していると二重に数えるので、祖先が選択済みのものは外す
+            var selected = new List<GameObject>(Selection.gameObjects);
+            selected.RemoveAll(go => go == null);
+            selected.RemoveAll(go =>
+            {
+                Transform parent = go.transform.parent;
+                while (parent != null)
+                {
+                    if (selected.Contains(parent.gameObject)) return true;
+                    parent = parent.parent;
+                }
+                return false;
+            });
+            if (selected.Count > 0) roots = selected.ToArray();
         }
 
         // 集計用
@@ -272,7 +292,7 @@ public class VRCWorldLoadChecker : EditorWindow
         int audio2d = 0, audioPlayOnAwake = 0, canvasWorld = 0, canvasOverlay = 0, animatorAlways = 0;
         int missingScripts = 0, graphicRaycasters = 0;
         int postProcessVolumes = 0, pickups = 0, stations = 0, lightProbeGroups = 0, occlusionPortals = 0;
-        int shadowCasters = 0, batchingStaticRenderers = 0;
+        int shadowCasters = 0, batchingStaticRenderers = 0, disabledRenderers = 0;
         long particleMaxTotal = 0;
         long skinnedBones = 0, blendShapes = 0;
         long drawCallEstimate = 0;
@@ -326,7 +346,7 @@ public class VRCWorldLoadChecker : EditorWindow
                     meshFilter != null ? meshFilter.sharedMesh : null, active,
                     uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                     materialSlots, rendererStats, meshCache, _issues, ref drawCallEstimate,
-                    ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots);
+                    ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
             }
 
             foreach (Component c in componentBuffer)
@@ -353,7 +373,7 @@ public class VRCWorldLoadChecker : EditorWindow
                         AccumulateRenderer(smr, smr.sharedMesh, active,
                             uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                             materialSlots, rendererStats, meshCache, _issues, ref drawCallEstimate,
-                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots);
+                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
                         break;
                     }
                     case Renderer genericRenderer:
@@ -379,7 +399,7 @@ public class VRCWorldLoadChecker : EditorWindow
                         AccumulateRenderer(genericRenderer, null, active,
                             uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                             materialSlots, rendererStats, meshCache, _issues, ref drawCallEstimate,
-                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots);
+                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
                         if (estTris > 0)
                         {
                             rendererStats.Add(new RendererStat
@@ -388,6 +408,7 @@ public class VRCWorldLoadChecker : EditorWindow
                                 Tris = estTris,
                                 Verts = estTris * 2,
                                 Active = active,
+                                Enabled = genericRenderer.enabled,
                             });
                         }
                         break;
@@ -522,8 +543,10 @@ public class VRCWorldLoadChecker : EditorWindow
             }
             trisActive += stat.Tris;
             vertsActive += stat.Verts;
-            // LOD配下はLOD0だけが近距離で描かれる想定。LOD外は常時描画として計上
-            if (!lodOtherRenderers.Contains(stat.Renderer) || lod0Renderers.Contains(stat.Renderer))
+            // LOD配下はLOD0だけが近距離で描かれる想定。LOD外は常時描画として計上。
+            // 無効化されたRendererは描かれないので近距離推定から外す
+            if (stat.Enabled &&
+                (!lodOtherRenderers.Contains(stat.Renderer) || lod0Renderers.Contains(stat.Renderer)))
             {
                 trisVisibleEstimate += stat.Tris;
             }
@@ -648,6 +671,7 @@ public class VRCWorldLoadChecker : EditorWindow
         sb.AppendLine($"頂点数 (verts, アクティブ): {vertsActive:N0}");
         sb.AppendLine($"ドローコール推定 (マテリアルスロット): {drawCallEstimate:N0}");
         sb.AppendLine($"MeshRenderer: {meshRenderers:N0} / SkinnedMeshRenderer: {skinnedRenderers:N0} / その他Renderer: {otherRenderers:N0}");
+        if (disabledRenderers > 0) sb.AppendLine($"無効化されたRenderer: {disabledRenderers:N0}（ドローコール・影・近距離ポリゴン推定から除外）");
         if (otherRenderers > 0) sb.AppendLine($"  内訳: Particle {particleRenderers}（最大粒子ベース推定 {particleTrisEstimate:N0} tris）/ Sprite {spriteRenderers} / Trail {trailRenderers} / Line {lineRenderers}");
         sb.AppendLine($"影キャスター: {shadowCasters:N0} / Batching Static: {batchingStaticRenderers:N0}");
         sb.AppendLine($"LODGroup: {lodGroups:N0}");
@@ -747,7 +771,8 @@ public class VRCWorldLoadChecker : EditorWindow
         ref long transparentSlots)
     {
         Material[] materials = renderer.sharedMaterials;
-        if (active)
+        if (active && !renderer.enabled) disabledRenderers++;
+        if (active && renderer.enabled)
         {
             drawCallEstimate += materials.Length;
             if (renderer.shadowCastingMode != ShadowCastingMode.Off) shadowCasters++;
@@ -760,7 +785,7 @@ public class VRCWorldLoadChecker : EditorWindow
         foreach (Material mat in materials)
         {
             if (mat == null) continue;
-            if (active && mat.renderQueue >= 3000) transparentSlots++;
+            if (active && renderer.enabled && mat.renderQueue >= 3000) transparentSlots++;
             materialSlots.TryGetValue(mat, out int slots);
             materialSlots[mat] = slots + 1;
 
@@ -775,7 +800,7 @@ public class VRCWorldLoadChecker : EditorWindow
             }
         }
 
-        if (active && materials.Length > 4 && issues.Count < 200)
+        if (active && renderer.enabled && materials.Length > 4 && issues.Count < 200)
         {
             issues.Add(($"マテリアルスロット {materials.Length} 個: {renderer.name}", renderer.gameObject));
         }
@@ -801,7 +826,7 @@ public class VRCWorldLoadChecker : EditorWindow
             }
         }
 
-        if (active && renderer.shadowCastingMode != ShadowCastingMode.Off)
+        if (active && renderer.enabled && renderer.shadowCastingMode != ShadowCastingMode.Off)
         {
             shadowCasterTris += cached.tris;
         }
@@ -812,6 +837,7 @@ public class VRCWorldLoadChecker : EditorWindow
             Tris = cached.tris,
             Verts = cached.verts,
             Active = active,
+            Enabled = renderer.enabled,
         });
     }
 
@@ -828,7 +854,7 @@ public class VRCWorldLoadChecker : EditorWindow
             if (!silent) _updateStatus = "マニフェストURLが未設定です。";
             return;
         }
-        if (!manifestUrl.StartsWith("https://"))
+        if (!manifestUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "マニフェストURLは https:// で始まる必要があります。";
             return;
@@ -884,8 +910,13 @@ public class VRCWorldLoadChecker : EditorWindow
             }
 
             if (!Version.TryParse(manifest.version, out Version latest) ||
-                !Version.TryParse(ToolVersion, out Version current) ||
-                latest <= current)
+                !Version.TryParse(ToolVersion, out Version current))
+            {
+                _updateStatus = $"マニフェストのバージョン形式が不正です: {manifest.version}";
+                Repaint();
+                return;
+            }
+            if (latest <= current)
             {
                 _updateStatus = $"最新版です (v{ToolVersion})。";
                 Repaint();
@@ -909,13 +940,21 @@ public class VRCWorldLoadChecker : EditorWindow
 
     private void DownloadAndApply(UpdateManifest manifest)
     {
-        if (!manifest.url.StartsWith("https://"))
+        if (_updateInProgress) return;
+        if (!manifest.url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "更新ファイルのURLは https:// で始まる必要があります。";
             Repaint();
             return;
         }
 
+        if (string.IsNullOrEmpty(manifest.sha256) || manifest.sha256.Trim().Length != 64)
+        {
+            _updateStatus = "マニフェストにSHA256が無いため更新を中止しました。";
+            Repaint();
+            return;
+        }
+        _updateInProgress = true;
         _updateStatus = $"v{manifest.version} をダウンロード中…"
             + (string.IsNullOrEmpty(manifest.notes) ? "" : $"\n{manifest.notes}");
         Repaint();
@@ -926,12 +965,21 @@ public class VRCWorldLoadChecker : EditorWindow
             if (request.result != UnityWebRequest.Result.Success)
             {
                 _updateStatus = $"ダウンロードに失敗: {request.error}";
+                request.Dispose();
+                _updateInProgress = false;
                 Repaint();
                 return;
             }
 
             byte[] bytes = request.downloadHandler.data;
             request.Dispose();
+            _updateInProgress = false;
+            if (bytes == null || bytes.Length == 0)
+            {
+                _updateStatus = "ダウンロード内容が空のため更新を中止しました。";
+                Repaint();
+                return;
+            }
 
             // 中身が本当にこのツールの新版かを確認（誤配布・HTMLエラーページ対策）
             string text = Encoding.UTF8.GetString(bytes);
@@ -943,7 +991,6 @@ public class VRCWorldLoadChecker : EditorWindow
                 return;
             }
 
-            if (!string.IsNullOrEmpty(manifest.sha256))
             {
                 using (var sha = SHA256.Create())
                 {
@@ -986,6 +1033,11 @@ public class VRCWorldLoadChecker : EditorWindow
 
     private void Rollback()
     {
+        if (_updateInProgress)
+        {
+            _updateStatus = "更新処理中です。終わってから戻してください。";
+            return;
+        }
         MonoScript script = MonoScript.FromScriptableObject(this);
         string assetPath = script != null ? AssetDatabase.GetAssetPath(script) : null;
         if (string.IsNullOrEmpty(assetPath))
@@ -1033,12 +1085,26 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("tris,verts,active,path");
+        sb.AppendLine("tris,verts,active,enabled,path");
         foreach (var entry in _topRenderers)
         {
             if (entry.Renderer == null) continue;
             string objPath = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
-            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},\"{objPath}\"");
+            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},\"{objPath}\"");
+        }
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+    }
+
+    private void ExportIssuesCsv()
+    {
+        string path = EditorUtility.SaveFilePanel("気になる点をCSV保存", "", "world-load-issues.csv", "csv");
+        if (string.IsNullOrEmpty(path)) return;
+
+        var sb = new StringBuilder();
+        sb.AppendLine("label");
+        foreach (var (label, target) in _issues)
+        {
+            sb.AppendLine("\"" + label.Replace("\"", "\"\"") + "\"");
         }
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
     }
