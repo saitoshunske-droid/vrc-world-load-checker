@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.0.0
+// VRCAvatarLoadChecker.cs  v1.1.1
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.0.0";
+    public const string ToolVersion = "1.1.1";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -68,6 +68,7 @@ public class VRCAvatarLoadChecker : EditorWindow
     }
 
     private Vector2 _scroll;
+    private string _filter = "";
     private string _report = "";
     private string _targetName = "";
     private string _updateStatus = "";
@@ -119,6 +120,11 @@ public class VRCAvatarLoadChecker : EditorWindow
         {
             EditorGUIUtility.systemCopyBuffer = _report;
         }
+        if (_topRenderers.Count > 0 && GUILayout.Button("Top一覧と気になる点をCSV保存"))
+        {
+            ExportCsv();
+        }
+        _filter = EditorGUILayout.TextField("一覧の絞り込み", _filter);
         if (!string.IsNullOrEmpty(_targetName))
         {
             EditorGUILayout.LabelField("前回の対象: " + _targetName);
@@ -171,6 +177,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     RendererStat entry = _topRenderers[i];
                     if (entry.Renderer == null) continue;
                     string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]");
+                    if (!MatchesFilter(label)) continue;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField(entry.Tris.ToString("N0") + " tris", GUILayout.Width(110));
                     if (GUILayout.Button(label, EditorStyles.linkLabel))
@@ -192,6 +199,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                 for (int i = 0; i < _issues.Count; i++)
                 {
                     Issue issue = _issues[i];
+                    if (!MatchesFilter(issue.Label)) continue;
                     if (GUILayout.Button(issue.Label, EditorStyles.linkLabel) && issue.Target != null)
                     {
                         Selection.activeObject = issue.Target;
@@ -211,9 +219,10 @@ public class VRCAvatarLoadChecker : EditorWindow
                 {
                     TextureStat entry = _topTextures[i];
                     if (entry.Tex == null) continue;
+                    string label = entry.Tex.name + "  (" + entry.Tex.width + "x" + entry.Tex.height + ")";
+                    if (!MatchesFilter(label)) continue;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField((entry.Bytes / (1024f * 1024f)).ToString("F1") + " MB", GUILayout.Width(110));
-                    string label = entry.Tex.name + "  (" + entry.Tex.width + "x" + entry.Tex.height + ")";
                     if (GUILayout.Button(label, EditorStyles.linkLabel))
                     {
                         Selection.activeObject = entry.Tex;
@@ -225,6 +234,35 @@ public class VRCAvatarLoadChecker : EditorWindow
         }
 
         EditorGUILayout.EndScrollView();
+    }
+
+    private bool MatchesFilter(string label)
+    {
+        if (string.IsNullOrEmpty(_filter)) return true;
+        return label.IndexOf(_filter, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private void ExportCsv()
+    {
+        string path = EditorUtility.SaveFilePanel(
+            "Top一覧と気になる点をCSV保存", "", "avatar-load.csv", "csv");
+        if (string.IsNullOrEmpty(path)) return;
+        StringBuilder sb = new StringBuilder();
+        sb.AppendLine("kind,tris,verts,active,label");
+        for (int i = 0; i < _topRenderers.Count; i++)
+        {
+            RendererStat entry = _topRenderers[i];
+            if (entry.Renderer == null) continue;
+            string label = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
+            sb.AppendLine("renderer," + entry.Tris + "," + entry.Verts + "," +
+                entry.Active + ",\"" + label + "\"");
+        }
+        for (int i = 0; i < _issues.Count; i++)
+        {
+            string label = _issues[i].Label.Replace("\"", "\"\"");
+            sb.AppendLine("issue,,,,\"" + label + "\"");
+        }
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
     }
 
     // ---- 対象の決定 ----
@@ -313,6 +351,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         int animatorParamsTotal = 0;
         int animatorParamsMax = 0;
         int audioSources = 0;
+        int audio2d = 0;
+        int animatorAlways = 0;
         int particleSystems = 0;
         long particleMaxTotal = 0;
         int lights = 0;
@@ -388,6 +428,14 @@ public class VRCAvatarLoadChecker : EditorWindow
                     {
                         AddIssue("メッシュが未設定のSkinnedMeshRenderer: " + go.name, go);
                     }
+                    if (smr.updateWhenOffscreen)
+                    {
+                        AddIssue("Update When Offscreenが有効なSkinnedMeshRenderer（常時スキニング）: " + go.name, go);
+                    }
+                    if (smr.rootBone == null)
+                    {
+                        AddIssue("Root Boneが未設定のSkinnedMeshRenderer: " + go.name, go);
+                    }
                     AccumulateRenderer(smr, smr.sharedMesh, active, uniqueMeshes, uniqueMaterials,
                         uniqueShaders, uniqueTextures, meshTrisCache, meshVertsCache, rendererStats,
                         ref materialSlots, ref transparentSlots);
@@ -423,6 +471,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (animator != null)
                 {
                     animatorCount++;
+                    if (animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
                     if (animator.runtimeAnimatorController != null)
                     {
                         int layers = animator.layerCount;
@@ -460,6 +509,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (audio != null)
                 {
                     audioSources++;
+                    if (audio.spatialBlend < 0.01f) audio2d++;
                     continue;
                 }
 
@@ -569,6 +619,29 @@ public class VRCAvatarLoadChecker : EditorWindow
             meshBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(mesh);
         }
 
+        // 重複メッシュ（名前・ポリゴン数・頂点数が同じ別アセット）検出
+        {
+            Dictionary<string, Mesh> meshKeys = new Dictionary<string, Mesh>();
+            foreach (Mesh mesh in uniqueMeshes)
+            {
+                long mTris;
+                long mVerts;
+                if (!meshTrisCache.TryGetValue(mesh, out mTris)) continue;
+                if (!meshVertsCache.TryGetValue(mesh, out mVerts)) continue;
+                string key = mesh.name + "|" + mTris + "|" + mVerts;
+                Mesh first;
+                if (meshKeys.TryGetValue(key, out first) && first != mesh)
+                {
+                    AddIssue("重複の可能性のあるメッシュ: " + mesh.name +
+                        " (" + mTris.ToString("N0") + " tris)", mesh);
+                }
+                else
+                {
+                    meshKeys[key] = mesh;
+                }
+            }
+        }
+
         int transparentMaterials = 0;
         foreach (Material mat in uniqueMaterials)
         {
@@ -655,7 +728,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         sb.AppendLine("Animator: " + animatorCount + " / レイヤー合計 " + animatorLayersTotal +
             "（最大 " + animatorLayersMax + "）/ パラメータ合計 " + animatorParamsTotal +
             "（最大 " + animatorParamsMax + "）");
-        sb.AppendLine("AudioSource: " + audioSources);
+        sb.AppendLine("Animator AlwaysAnimate: " + animatorAlways);
+        sb.AppendLine("AudioSource: " + audioSources + "（うち2D " + audio2d + "）");
         sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + "）");
         sb.AppendLine("ライト: " + lights + "（影あり " + shadowLights + "）");
         sb.AppendLine("Missing Script: " + missingScripts);
@@ -902,7 +976,7 @@ public class VRCAvatarLoadChecker : EditorWindow
             if (!silent) _updateStatus = "マニフェストURLが未設定です。";
             return;
         }
-        if (!manifestUrl.StartsWith("https://"))
+        if (!manifestUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "マニフェストURLは https:// で始まる必要があります。";
             return;
@@ -960,8 +1034,13 @@ public class VRCAvatarLoadChecker : EditorWindow
             Version latest;
             Version current;
             if (!Version.TryParse(manifest.version, out latest) ||
-                !Version.TryParse(ToolVersion, out current) ||
-                latest <= current)
+                !Version.TryParse(ToolVersion, out current))
+            {
+                _updateStatus = "マニフェストのバージョン形式が不正です: " + manifest.version;
+                Repaint();
+                return;
+            }
+            if (latest <= current)
             {
                 _updateStatus = "最新版です (v" + ToolVersion + ")。";
                 Repaint();
@@ -985,13 +1064,21 @@ public class VRCAvatarLoadChecker : EditorWindow
 
     private void DownloadAndApply(UpdateManifest manifest)
     {
-        if (!manifest.url.StartsWith("https://"))
+        if (_updateInProgress) return;
+        if (!manifest.url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "更新ファイルのURLは https:// で始まる必要があります。";
             Repaint();
             return;
         }
 
+        if (string.IsNullOrEmpty(manifest.sha256) || manifest.sha256.Trim().Length != 64)
+        {
+            _updateStatus = "マニフェストにSHA256が無いため更新を中止しました。";
+            Repaint();
+            return;
+        }
+        _updateInProgress = true;
         _updateStatus = "v" + manifest.version + " をダウンロード中…"
             + (string.IsNullOrEmpty(manifest.notes) ? "" : "\n" + manifest.notes);
         Repaint();
@@ -1004,12 +1091,20 @@ public class VRCAvatarLoadChecker : EditorWindow
             {
                 _updateStatus = "ダウンロードに失敗: " + request.error;
                 request.Dispose();
+                _updateInProgress = false;
                 Repaint();
                 return;
             }
 
             byte[] bytes = request.downloadHandler.data;
             request.Dispose();
+            _updateInProgress = false;
+            if (bytes == null || bytes.Length == 0)
+            {
+                _updateStatus = "ダウンロード内容が空のため更新を中止しました。";
+                Repaint();
+                return;
+            }
 
             // 中身が本当にこのツールの新版かを確認（誤配布・HTMLエラーページ対策）
             string text = Encoding.UTF8.GetString(bytes);
@@ -1021,7 +1116,6 @@ public class VRCAvatarLoadChecker : EditorWindow
                 return;
             }
 
-            if (!string.IsNullOrEmpty(manifest.sha256))
             {
                 using (SHA256 sha = SHA256.Create())
                 {
@@ -1064,6 +1158,11 @@ public class VRCAvatarLoadChecker : EditorWindow
 
     private void Rollback()
     {
+        if (_updateInProgress)
+        {
+            _updateStatus = "更新処理中です。終わってから戻してください。";
+            return;
+        }
         MonoScript script = MonoScript.FromScriptableObject(this);
         string assetPath = script != null ? AssetDatabase.GetAssetPath(script) : null;
         if (string.IsNullOrEmpty(assetPath))
