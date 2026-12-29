@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCSceneAuditor.cs",
-  "sha256": "4cf2958da9ff82b4f3fe8c50dd4955df892da38154cac497ec88ae6961c01801",
-  "notes": ""
+  "sha256": "0944e6a88049b82a0e9427f4b9b8d46cb5ea0b76c3202863fbc9302350c81c18",
+  "notes": "AudioListener複数・Animator Controller null検出、検出リストCSV保存、自動更新堅牢化"
 }
