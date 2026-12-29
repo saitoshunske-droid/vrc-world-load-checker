@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.0.0
+// VRCTextureAuditor.cs  v1.1.1
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.0.0";
+    public const string ToolVersion = "1.1.1";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -62,6 +62,9 @@ public class VRCTextureAuditor : EditorWindow
         public bool SRGB;
         public int MaxTextureSize;
         public TextureImporterType TextureType;
+        public bool AndroidOverridden;
+        public int AndroidMaxTextureSize;
+        public TextureImporterFormat AndroidFormat;
         public List<string> Issues = new List<string>();
     }
 
@@ -133,6 +136,11 @@ public class VRCTextureAuditor : EditorWindow
         if (GUILayout.Button("レポートをコピー"))
         {
             EditorGUIUtility.systemCopyBuffer = _report;
+        }
+        GUI.enabled = !string.IsNullOrEmpty(_report);
+        if (GUILayout.Button("レポートをファイル保存"))
+        {
+            ExportReport();
         }
         GUI.enabled = _textures.Count > 0;
         if (GUILayout.Button("全件をCSV保存"))
@@ -357,6 +365,14 @@ public class VRCTextureAuditor : EditorWindow
             info.SRGB = importer.sRGBTexture;
             info.MaxTextureSize = importer.maxTextureSize;
             info.TextureType = importer.textureType;
+            TextureImporterPlatformSettings android =
+                importer.GetPlatformTextureSettings("Android");
+            if (android != null && android.overridden)
+            {
+                info.AndroidOverridden = true;
+                info.AndroidMaxTextureSize = android.maxTextureSize;
+                info.AndroidFormat = android.format;
+            }
             if (!importer.mipmapEnabled) info.HasMipmap = false;
         }
         else
@@ -436,6 +452,21 @@ public class VRCTextureAuditor : EditorWindow
                     "上限を下げても見た目は変わらない可能性があります（要確認）");
             }
 
+            // Quest/Android向けの上書きが大きい・非圧縮だと、PCでは問題なくてもQuestで重くなる
+            if (info.AndroidOverridden && info.AndroidMaxTextureSize > 2048)
+            {
+                AddIssue(info, "Android上書きが大きい",
+                    "Android向け上書きのmaxTextureSize (" + info.AndroidMaxTextureSize +
+                    ") が2048を超えています。Quest向けでは縮小を検討してください");
+            }
+            if (info.AndroidOverridden && maxDim >= 256 &&
+                IsUncompressedImporterFormat(info.AndroidFormat))
+            {
+                AddIssue(info, "Android上書きが非圧縮",
+                    "Android向け上書きの形式が非圧縮です (" + info.AndroidFormat +
+                    ")。ASTC等の圧縮形式を検討してください");
+            }
+
             if (info.TextureType == TextureImporterType.NormalMap && info.SRGB)
             {
                 AddIssue(info, "sRGB設定の疑い",
@@ -487,6 +518,23 @@ public class VRCTextureAuditor : EditorWindow
         }
     }
 
+    private static bool IsUncompressedImporterFormat(TextureImporterFormat format)
+    {
+        switch (format)
+        {
+            case TextureImporterFormat.RGBA32:
+            case TextureImporterFormat.BGRA32:
+            case TextureImporterFormat.RGB24:
+            case TextureImporterFormat.Alpha8:
+            case TextureImporterFormat.R16:
+            case TextureImporterFormat.RGBAHalf:
+            case TextureImporterFormat.RGBAFloat:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     // 名前からの推測にすぎないため、断定せず「疑い」として扱う
     private static bool LooksLikeNormalMap(string name)
     {
@@ -508,6 +556,7 @@ public class VRCTextureAuditor : EditorWindow
         int mipmapCount = 0;
         int srgbCount = 0;
         int noImporterCount = 0;
+        int androidOverrideCount = 0;
         Dictionary<string, int> formatCounts = new Dictionary<string, int>();
         foreach (TextureInfo info in _textures)
         {
@@ -516,6 +565,7 @@ public class VRCTextureAuditor : EditorWindow
             if (info.HasMipmap) mipmapCount++;
             if (info.HasImporter && info.SRGB) srgbCount++;
             if (!info.HasImporter) noImporterCount++;
+            if (info.AndroidOverridden) androidOverrideCount++;
             string formatName = info.Format.ToString();
             int count;
             if (!formatCounts.TryGetValue(formatName, out count)) count = 0;
@@ -549,6 +599,7 @@ public class VRCTextureAuditor : EditorWindow
         sb.AppendLine("Read/Write有効: " + readableCount + " 件 / ミップマップ有り: " +
             mipmapCount + " 件 / ミップマップ無し: " + (_textures.Count - mipmapCount) +
             " 件 / sRGB有効: " + srgbCount + " 件");
+        sb.AppendLine("Android向け上書き設定あり: " + androidOverrideCount + " 件");
         if (noImporterCount > 0)
         {
             sb.AppendLine("インポーターを取得できなかったもの: " + noImporterCount +
@@ -595,6 +646,24 @@ public class VRCTextureAuditor : EditorWindow
         return sb.ToString();
     }
 
+    private void ExportReport()
+    {
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string path = EditorUtility.SaveFilePanel(
+            "レポートを保存", "", "texture-audit-report-" + stamp + ".txt", "txt");
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            File.WriteAllText(path, _report, new UTF8Encoding(true));
+            _scanStatus = "レポートを保存しました: " + path;
+        }
+        catch (Exception e)
+        {
+            _scanStatus = "レポート保存に失敗: " + e.Message;
+        }
+        Repaint();
+    }
+
     private void ExportCsv()
     {
         string path = EditorUtility.SaveFilePanel(
@@ -605,7 +674,7 @@ public class VRCTextureAuditor : EditorWindow
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("path,name,width,height,estimatedBytes,estimatedMB,format," +
-                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,issueCount,issues");
+                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
             foreach (TextureInfo info in _textures)
             {
                 double megaBytes = info.Bytes / (1024.0 * 1024.0);
@@ -621,6 +690,9 @@ public class VRCTextureAuditor : EditorWindow
                 sb.Append(info.HasImporter ? (info.SRGB ? "true" : "false") : "").Append(",");
                 sb.Append(info.HasImporter ? info.MaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.HasImporter ? info.TextureType.ToString() : "").Append(",");
+                sb.Append(info.AndroidOverridden ? "true" : "false").Append(",");
+                sb.Append(info.AndroidOverridden ? info.AndroidMaxTextureSize.ToString() : "").Append(",");
+                sb.Append(info.AndroidOverridden ? info.AndroidFormat.ToString() : "").Append(",");
                 sb.Append(info.Issues.Count).Append(",");
                 sb.AppendLine(CsvEscape(string.Join(" / ", info.Issues.ToArray())));
             }
@@ -673,7 +745,7 @@ public class VRCTextureAuditor : EditorWindow
             if (!silent) _updateStatus = "マニフェストURLが未設定です。";
             return;
         }
-        if (!manifestUrl.StartsWith("https://"))
+        if (!manifestUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "マニフェストURLは https:// で始まる必要があります。";
             return;
@@ -758,13 +830,13 @@ public class VRCTextureAuditor : EditorWindow
     private void DownloadAndApply(UpdateManifest manifest)
     {
         if (_updateInProgress) return;
-        if (!manifest.url.StartsWith("https://"))
+        if (!manifest.url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "更新ファイルのURLは https:// で始まる必要があります。";
             Repaint();
             return;
         }
-        if (string.IsNullOrEmpty(manifest.sha256))
+        if (string.IsNullOrEmpty(manifest.sha256) || manifest.sha256.Trim().Length != 64)
         {
             _updateStatus = "マニフェストにsha256が無いため更新を中止しました。";
             Repaint();
@@ -853,6 +925,11 @@ public class VRCTextureAuditor : EditorWindow
 
     private void Rollback()
     {
+        if (_updateInProgress)
+        {
+            _updateStatus = "更新処理中です。終わってから戻してください。";
+            return;
+        }
         MonoScript script = MonoScript.FromScriptableObject(this);
         string assetPath = script != null ? AssetDatabase.GetAssetPath(script) : null;
         if (string.IsNullOrEmpty(assetPath))
