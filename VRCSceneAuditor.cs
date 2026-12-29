@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.0.0  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.1.1  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.0.0";
+    public const string ToolVersion = "1.1.1";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -169,6 +169,10 @@ public class VRCSceneAuditor : EditorWindow
         {
             EditorGUIUtility.systemCopyBuffer = _report;
         }
+        if (GUILayout.Button("検出リストをCSV保存"))
+        {
+            ExportCsv();
+        }
         EditorGUI.EndDisabledGroup();
 
         if (!string.IsNullOrEmpty(_summary))
@@ -266,6 +270,29 @@ public class VRCSceneAuditor : EditorWindow
         EditorGUILayout.EndScrollView();
     }
 
+    private void ExportCsv()
+    {
+        string path = EditorUtility.SaveFilePanel(
+            "検出リストをCSV保存", "", "scene-audit.csv", "csv");
+        if (string.IsNullOrEmpty(path)) return;
+        StringBuilder sb = new StringBuilder();
+        sb.AppendLine("category,label");
+        foreach (Category category in _categories)
+        {
+            foreach (Issue issue in category.Issues)
+            {
+                sb.AppendLine(CsvEscape(category.Title) + "," + CsvEscape(issue.Label));
+            }
+        }
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+    }
+
+    private static string CsvEscape(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "\"\"";
+        return "\"" + value.Replace("\"", "\"\"") + "\"";
+    }
+
     private Category CreateCategory(string key, string title, bool defaultFoldout)
     {
         bool foldout = defaultFoldout;
@@ -309,6 +336,8 @@ public class VRCSceneAuditor : EditorWindow
         int unnamedLayerCount = 0;
         int untaggedCount = 0;
         int staticAnyCount = 0;
+        int cameraCount = 0;
+        List<GameObject> audioListeners = new List<GameObject>();
 
         List<string> sceneNames = new List<string>();
         List<string> sceneLines = new List<string>();
@@ -524,6 +553,16 @@ public class VRCSceneAuditor : EditorWindow
                         AddIssue(brokenRef, go, "MeshColliderのメッシュがnull", prefix);
                     }
 
+                    if (component is Camera) cameraCount++;
+                    if (component is AudioListener) audioListeners.Add(go);
+
+                    Animator animator = component as Animator;
+                    if (animator != null && animator.runtimeAnimatorController == null)
+                    {
+                        AddIssue(brokenRef, go,
+                            "AnimatorのControllerがnull", prefix);
+                    }
+
                     SpriteRenderer sprite = component as SpriteRenderer;
                     if (sprite != null && sprite.sprite == null)
                     {
@@ -560,6 +599,17 @@ public class VRCSceneAuditor : EditorWindow
                 {
                     AddIssue(emptyObject, go, "空のGameObject（Transformのみ・子なし）", prefix);
                 }
+            }
+        }
+
+        // AudioListenerはシーンに1つが原則。複数あると警告が出て音がおかしくなる
+        if (audioListeners.Count > 1)
+        {
+            foreach (GameObject listenerGo in audioListeners)
+            {
+                brokenRef.Add(GetPath(listenerGo.transform)
+                    + " — AudioListenerが複数あります（合計 "
+                    + audioListeners.Count + " 個）", listenerGo);
             }
         }
 
@@ -610,6 +660,8 @@ public class VRCSceneAuditor : EditorWindow
             stats.AppendLine("VRC系コンポーネント（型名判定）:");
             AppendCounts(stats, vrcCounts, 0);
         }
+        stats.AppendLine("Camera: " + cameraCount.ToString("N0")
+            + " / AudioListener: " + audioListeners.Count.ToString("N0"));
         stats.AppendLine();
         stats.AppendLine("[レイヤー]");
         stats.AppendLine("Default (Layer 0): " + defaultLayerCount.ToString("N0")
@@ -976,6 +1028,7 @@ public class VRCSceneAuditor : EditorWindow
 
     private void DownloadAndApply(UpdateManifest manifest)
     {
+        if (_updateInProgress) return;
         if (!manifest.url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
             _updateStatus = "更新ファイルのURLは https:// で始まる必要があります。";
@@ -1010,6 +1063,13 @@ public class VRCSceneAuditor : EditorWindow
             if (failed)
             {
                 _updateStatus = "ダウンロードに失敗: " + error;
+                Repaint();
+                return;
+            }
+
+            if (bytes == null || bytes.Length == 0)
+            {
+                _updateStatus = "ダウンロード内容が空のため更新を中止しました。";
                 Repaint();
                 return;
             }
