@@ -1,6 +1,6 @@
 {
-  "version": "3.9.1",
+  "version": "3.10.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "a9c53d44fa76d7d219d8d9b824773a062394c4d39c53c1511ea29e90d7c4443d",
-  "notes": "無効Rendererを推定から除外、選択の二重計上防止、気になる点CSV、自動更新堅牢化"
+  "sha256": "421a3597d198cfbf2df6e56c16ede9ae7e1ca2799890afe6748d789082c3c102",
+  "notes": "ドローコール推定のLOD二重計上とShadowsOnly除外、Particle Collision・大きいRangeのライト・高解像度Probe・Controller未設定検出、保存失敗時の表示"
 }
