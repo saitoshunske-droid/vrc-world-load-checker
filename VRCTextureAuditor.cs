@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.1.1
+// VRCTextureAuditor.cs  v1.2.1
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.1.1";
+    public const string ToolVersion = "1.2.1";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -62,6 +62,8 @@ public class VRCTextureAuditor : EditorWindow
         public bool SRGB;
         public int MaxTextureSize;
         public TextureImporterType TextureType;
+        public bool StreamingMipmaps;
+        public int AnisoLevel;
         public bool AndroidOverridden;
         public int AndroidMaxTextureSize;
         public TextureImporterFormat AndroidFormat;
@@ -171,10 +173,14 @@ public class VRCTextureAuditor : EditorWindow
                 "推定メモリの大きいテクスチャ Top 30（クリックで選択）", true);
             if (_showTop)
             {
+                int topMatched = 0;
                 foreach (TextureInfo info in _topTextures)
                 {
                     if (info.Texture == null) continue;
-                    if (!MatchesFilter(info.Path)) continue;
+                    // パスだけでなく圧縮形式名（ASTC、DXT等）でも絞り込めるようにする
+                    if (!MatchesFilter(info.Path) &&
+                        !MatchesFilter(info.Format.ToString())) continue;
+                    topMatched++;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField(FormatBytes(info.Bytes), GUILayout.Width(90));
                     EditorGUILayout.LabelField(info.Width + "x" + info.Height, GUILayout.Width(90));
@@ -185,6 +191,10 @@ public class VRCTextureAuditor : EditorWindow
                         EditorGUIUtility.PingObject(info.Texture);
                     }
                     EditorGUILayout.EndHorizontal();
+                }
+                if (!string.IsNullOrEmpty(_filter) && topMatched == 0)
+                {
+                    EditorGUILayout.LabelField("絞り込みに一致するTop項目はありません。");
                 }
             }
         }
@@ -365,6 +375,8 @@ public class VRCTextureAuditor : EditorWindow
             info.SRGB = importer.sRGBTexture;
             info.MaxTextureSize = importer.maxTextureSize;
             info.TextureType = importer.textureType;
+            info.StreamingMipmaps = importer.streamingMipmaps;
+            info.AnisoLevel = importer.anisoLevel;
             TextureImporterPlatformSettings android =
                 importer.GetPlatformTextureSettings("Android");
             if (android != null && android.overridden)
@@ -411,15 +423,18 @@ public class VRCTextureAuditor : EditorWindow
                 "（スクリプトから読み書きしないなら無効化を検討してください）");
         }
 
-        // 小さいテクスチャはミップマップ無しでも影響が小さいので、最大辺128px以上を対象にする
-        if (!info.HasMipmap && maxDim >= 128)
+        // 小さいテクスチャはミップマップ無しでも影響が小さいので、最大辺128px以上を対象にする。
+        // Sprite (2D and UI) はミップマップ無し・非2の累乗が通常の設定なので対象外（誤検出削減）
+        bool isSprite = info.HasImporter &&
+            info.TextureType == TextureImporterType.Sprite;
+        if (!info.HasMipmap && maxDim >= 128 && !isSprite)
         {
             AddIssue(info, "ミップマップ無し",
                 "ミップマップがありません。遠距離でちらつきや描画帯域の増加につながる場合があります" +
                 "（UI用途では意図的な場合があります）");
         }
 
-        if (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height))
+        if (!isSprite && (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
         {
             AddIssue(info, "2の累乗でない",
                 "解像度が2の累乗ではありません (" + info.Width + "x" + info.Height +
@@ -465,6 +480,21 @@ public class VRCTextureAuditor : EditorWindow
                 AddIssue(info, "Android上書きが非圧縮",
                     "Android向け上書きの形式が非圧縮です (" + info.AndroidFormat +
                     ")。ASTC等の圧縮形式を検討してください");
+            }
+
+            // 大きいテクスチャはStreaming Mipmapsで必要なミップだけ読み込むとメモリを抑えられる
+            if (info.HasMipmap && maxDim >= 1024 && !info.StreamingMipmaps && !isSprite)
+            {
+                AddIssue(info, "Streaming Mipmaps無効",
+                    "1024px以上でミップマップがありますがStreaming Mipmapsが無効です。" +
+                    "有効化すると遠距離でのメモリ使用量を抑えられる場合があります（要確認）");
+            }
+
+            if (info.AnisoLevel >= 8 && maxDim >= 512)
+            {
+                AddIssue(info, "Anisoが高い",
+                    "異方性フィルタリング (Aniso Level " + info.AnisoLevel +
+                    ") が高めです。床・地面など斜めに見る面以外では下げても見た目が変わりにくい場合があります");
             }
 
             if (info.TextureType == TextureImporterType.NormalMap && info.SRGB)
@@ -557,6 +587,8 @@ public class VRCTextureAuditor : EditorWindow
         int srgbCount = 0;
         int noImporterCount = 0;
         int androidOverrideCount = 0;
+        int streamingCount = 0;
+        int highAnisoCount = 0;
         Dictionary<string, int> formatCounts = new Dictionary<string, int>();
         foreach (TextureInfo info in _textures)
         {
@@ -566,6 +598,8 @@ public class VRCTextureAuditor : EditorWindow
             if (info.HasImporter && info.SRGB) srgbCount++;
             if (!info.HasImporter) noImporterCount++;
             if (info.AndroidOverridden) androidOverrideCount++;
+            if (info.HasImporter && info.StreamingMipmaps) streamingCount++;
+            if (info.HasImporter && info.AnisoLevel >= 8) highAnisoCount++;
             string formatName = info.Format.ToString();
             int count;
             if (!formatCounts.TryGetValue(formatName, out count)) count = 0;
@@ -599,7 +633,8 @@ public class VRCTextureAuditor : EditorWindow
         sb.AppendLine("Read/Write有効: " + readableCount + " 件 / ミップマップ有り: " +
             mipmapCount + " 件 / ミップマップ無し: " + (_textures.Count - mipmapCount) +
             " 件 / sRGB有効: " + srgbCount + " 件");
-        sb.AppendLine("Android向け上書き設定あり: " + androidOverrideCount + " 件");
+        sb.AppendLine("Android向け上書き設定あり: " + androidOverrideCount + " 件 / Streaming Mipmaps有効: " +
+            streamingCount + " 件 / Aniso 8以上: " + highAnisoCount + " 件");
         if (noImporterCount > 0)
         {
             sb.AppendLine("インポーターを取得できなかったもの: " + noImporterCount +
@@ -667,14 +702,15 @@ public class VRCTextureAuditor : EditorWindow
     private void ExportCsv()
     {
         string path = EditorUtility.SaveFilePanel(
-            "テクスチャ一覧をCSV保存", "", "texture-audit.csv", "csv");
+            "テクスチャ一覧をCSV保存", "",
+            "texture-audit-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
 
         try
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("path,name,width,height,estimatedBytes,estimatedMB,format," +
-                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
+                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
             foreach (TextureInfo info in _textures)
             {
                 double megaBytes = info.Bytes / (1024.0 * 1024.0);
@@ -690,6 +726,8 @@ public class VRCTextureAuditor : EditorWindow
                 sb.Append(info.HasImporter ? (info.SRGB ? "true" : "false") : "").Append(",");
                 sb.Append(info.HasImporter ? info.MaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.HasImporter ? info.TextureType.ToString() : "").Append(",");
+                sb.Append(info.HasImporter ? (info.StreamingMipmaps ? "true" : "false") : "").Append(",");
+                sb.Append(info.HasImporter ? info.AnisoLevel.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? "true" : "false").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidMaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidFormat.ToString() : "").Append(",");
