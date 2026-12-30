@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.1.1  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.2.1  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.1.1";
+    public const string ToolVersion = "1.2.1";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -120,6 +120,7 @@ public class VRCSceneAuditor : EditorWindow
     private bool _showStats = true;
 
     private string _updateStatus = "";
+    private string _exportStatus = "";
     private int _updateRetryCount;
     private bool _updateInProgress;
 
@@ -169,11 +170,19 @@ public class VRCSceneAuditor : EditorWindow
         {
             EditorGUIUtility.systemCopyBuffer = _report;
         }
+        if (GUILayout.Button("レポートをファイル保存"))
+        {
+            ExportReport();
+        }
         if (GUILayout.Button("検出リストをCSV保存"))
         {
             ExportCsv();
         }
         EditorGUI.EndDisabledGroup();
+        if (!string.IsNullOrEmpty(_exportStatus))
+        {
+            EditorGUILayout.HelpBox(_exportStatus, MessageType.Info);
+        }
 
         if (!string.IsNullOrEmpty(_summary))
         {
@@ -204,12 +213,14 @@ public class VRCSceneAuditor : EditorWindow
                 {
                     header += "（表示は先頭" + category.Issues.Count.ToString("N0") + "件まで）";
                 }
+                // カテゴリ名に一致したら、そのカテゴリの検出を全部表示する
+                bool categoryMatches = filtering && MatchesFilter(category.Title);
                 if (filtering)
                 {
                     int matching = 0;
                     foreach (Issue issue in category.Issues)
                     {
-                        if (MatchesFilter(issue.Label)) matching++;
+                        if (categoryMatches || MatchesFilter(issue.Label)) matching++;
                     }
                     header += "（絞り込み一致 " + matching.ToString("N0") + "件）";
                 }
@@ -225,7 +236,7 @@ public class VRCSceneAuditor : EditorWindow
                 if (!show && !filtering) continue;
                 foreach (Issue issue in category.Issues)
                 {
-                    if (!MatchesFilter(issue.Label)) continue;
+                    if (!categoryMatches && !MatchesFilter(issue.Label)) continue;
                     if (GUILayout.Button(issue.Label, EditorStyles.linkLabel) && issue.Target != null)
                     {
                         Selection.activeObject = issue.Target;
@@ -273,7 +284,8 @@ public class VRCSceneAuditor : EditorWindow
     private void ExportCsv()
     {
         string path = EditorUtility.SaveFilePanel(
-            "検出リストをCSV保存", "", "scene-audit.csv", "csv");
+            "検出リストをCSV保存", "",
+            "scene-audit-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
         sb.AppendLine("category,label");
@@ -284,7 +296,34 @@ public class VRCSceneAuditor : EditorWindow
                 sb.AppendLine(CsvEscape(category.Title) + "," + CsvEscape(issue.Label));
             }
         }
-        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+        try
+        {
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+            _exportStatus = "CSVを保存しました: " + path;
+        }
+        catch (Exception e)
+        {
+            _exportStatus = "CSV保存に失敗: " + e.Message;
+        }
+        Repaint();
+    }
+
+    private void ExportReport()
+    {
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string path = EditorUtility.SaveFilePanel(
+            "レポートを保存", "", "scene-audit-report-" + stamp + ".txt", "txt");
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            File.WriteAllText(path, _report, new UTF8Encoding(true));
+            _exportStatus = "レポートを保存しました: " + path;
+        }
+        catch (Exception e)
+        {
+            _exportStatus = "レポート保存に失敗: " + e.Message;
+        }
+        Repaint();
     }
 
     private static string CsvEscape(string value)
@@ -318,6 +357,8 @@ public class VRCSceneAuditor : EditorWindow
         Category defaultName = CreateCategory("defaultName", "デフォルト名のまま", false);
         Category nameSpace = CreateCategory("nameSpace", "命名のスペース乱れ（末尾スペース・全角スペース）", false);
         Category inactive = CreateCategory("inactive", "非アクティブのまま（activeSelfがOFF）", false);
+        Category editorOnly = CreateCategory("editorOnly", "EditorOnlyタグ（ビルドに含まれない）", false);
+        Category duplicateMain = CreateCategory("duplicateMain", "有効なCamera / EventSystemの重複", true);
 
         int loadedSceneCount = 0;
         for (int i = 0; i < SceneManager.sceneCount; i++)
@@ -337,7 +378,11 @@ public class VRCSceneAuditor : EditorWindow
         int untaggedCount = 0;
         int staticAnyCount = 0;
         int cameraCount = 0;
+        int enabledCameraCount = 0;
         List<GameObject> audioListeners = new List<GameObject>();
+        List<GameObject> enabledCameras = new List<GameObject>();
+        List<GameObject> eventSystems = new List<GameObject>();
+        int editorOnlyCount = 0;
 
         List<string> sceneNames = new List<string>();
         List<string> sceneLines = new List<string>();
@@ -472,6 +517,11 @@ public class VRCSceneAuditor : EditorWindow
                 if (string.IsNullOrEmpty(tag)) tag = "Untagged";
                 Increment(tagCounts, tag);
                 if (tag == "Untagged") untaggedCount++;
+                if (tag == "EditorOnly")
+                {
+                    editorOnlyCount++;
+                    AddIssue(editorOnly, go, "EditorOnlyタグが付いています（ビルドに含まれません）", prefix);
+                }
 
                 StaticEditorFlags flags = GameObjectUtility.GetStaticEditorFlags(go);
                 if (flags != 0) staticAnyCount++;
@@ -553,8 +603,22 @@ public class VRCSceneAuditor : EditorWindow
                         AddIssue(brokenRef, go, "MeshColliderのメッシュがnull", prefix);
                     }
 
-                    if (component is Camera) cameraCount++;
-                    if (component is AudioListener) audioListeners.Add(go);
+                    Camera camera = component as Camera;
+                    if (camera != null)
+                    {
+                        cameraCount++;
+                        if (camera.enabled && go.activeInHierarchy)
+                        {
+                            enabledCameraCount++;
+                            enabledCameras.Add(go);
+                        }
+                    }
+                    // 無効化・非アクティブのAudioListenerは鳴らないので、複数判定の対象外
+                    AudioListener listener = component as AudioListener;
+                    if (listener != null && listener.enabled && go.activeInHierarchy)
+                    {
+                        audioListeners.Add(go);
+                    }
 
                     Animator animator = component as Animator;
                     if (animator != null && animator.runtimeAnimatorController == null)
@@ -577,6 +641,14 @@ public class VRCSceneAuditor : EditorWindow
                     }
                     string vrcTypeName = FindVrcTypeName(type);
                     if (vrcTypeName != null) Increment(vrcCounts, vrcTypeName);
+                    if (type.Name == "EventSystem")
+                    {
+                        Behaviour behaviour = component as Behaviour;
+                        if (behaviour != null && behaviour.enabled && go.activeInHierarchy)
+                        {
+                            eventSystems.Add(go);
+                        }
+                    }
                 }
 
                 if (missingCount > 0)
@@ -610,6 +682,26 @@ public class VRCSceneAuditor : EditorWindow
                 brokenRef.Add(GetPath(listenerGo.transform)
                     + " — AudioListenerが複数あります（合計 "
                     + audioListeners.Count + " 個）", listenerGo);
+            }
+        }
+
+        // 有効なCameraが複数あると描画が重なり、EventSystemが複数あるとUI入力が競合する
+        if (enabledCameras.Count > 1)
+        {
+            foreach (GameObject cameraGo in enabledCameras)
+            {
+                duplicateMain.Add(GetPath(cameraGo.transform)
+                    + " — 有効なCameraが複数あります（合計 "
+                    + enabledCameras.Count + " 個。RenderTexture用途など意図的な場合は問題なし）", cameraGo);
+            }
+        }
+        if (eventSystems.Count > 1)
+        {
+            foreach (GameObject eventGo in eventSystems)
+            {
+                duplicateMain.Add(GetPath(eventGo.transform)
+                    + " — 有効なEventSystemが複数あります（合計 "
+                    + eventSystems.Count + " 個）", eventGo);
             }
         }
 
@@ -661,7 +753,9 @@ public class VRCSceneAuditor : EditorWindow
             AppendCounts(stats, vrcCounts, 0);
         }
         stats.AppendLine("Camera: " + cameraCount.ToString("N0")
-            + " / AudioListener: " + audioListeners.Count.ToString("N0"));
+            + "（有効かつアクティブ " + enabledCameraCount.ToString("N0") + "）"
+            + " / AudioListener（有効かつアクティブのみ）: "
+            + audioListeners.Count.ToString("N0"));
         stats.AppendLine();
         stats.AppendLine("[レイヤー]");
         stats.AppendLine("Default (Layer 0): " + defaultLayerCount.ToString("N0")
@@ -707,6 +801,10 @@ public class VRCSceneAuditor : EditorWindow
         if (totalObjects > 0 && defaultLayerCount == totalObjects)
         {
             stats.AppendLine("- 全てDefaultレイヤー。レイヤー運用をしていないなら問題なし");
+        }
+        if (editorOnlyCount > 0)
+        {
+            stats.AppendLine("- EditorOnlyタグのオブジェクトがある。ビルドに含まれない前提か、付け忘れ・付け間違いか確認");
         }
         if (unnamedLayerCount > 0)
         {
