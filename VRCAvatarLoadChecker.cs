@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.1.1
+// VRCAvatarLoadChecker.cs  v1.2.1
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.1.1";
+    public const string ToolVersion = "1.2.1";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -53,6 +53,7 @@ public class VRCAvatarLoadChecker : EditorWindow
         public long Tris;
         public long Verts;
         public bool Active;
+        public bool Enabled;
     }
 
     private class Issue
@@ -72,6 +73,7 @@ public class VRCAvatarLoadChecker : EditorWindow
     private string _report = "";
     private string _targetName = "";
     private string _updateStatus = "";
+    private string _exportStatus = "";
     private bool _updateInProgress;
     private int _updateRetryCount;
     private bool _showTop = true;
@@ -120,9 +122,23 @@ public class VRCAvatarLoadChecker : EditorWindow
         {
             EditorGUIUtility.systemCopyBuffer = _report;
         }
+        if (!string.IsNullOrEmpty(_report) && GUILayout.Button("要約だけコピー"))
+        {
+            string[] lines = _report.Split('\n');
+            int take = Math.Min(3, lines.Length);
+            EditorGUIUtility.systemCopyBuffer = string.Join("\n", lines, 0, take);
+        }
+        if (!string.IsNullOrEmpty(_report) && GUILayout.Button("レポートをファイル保存"))
+        {
+            ExportReport();
+        }
         if (_topRenderers.Count > 0 && GUILayout.Button("Top一覧と気になる点をCSV保存"))
         {
             ExportCsv();
+        }
+        if (!string.IsNullOrEmpty(_exportStatus))
+        {
+            EditorGUILayout.HelpBox(_exportStatus, MessageType.Info);
         }
         _filter = EditorGUILayout.TextField("一覧の絞り込み", _filter);
         if (!string.IsNullOrEmpty(_targetName))
@@ -176,7 +192,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                 {
                     RendererStat entry = _topRenderers[i];
                     if (entry.Renderer == null) continue;
-                    string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]");
+                    string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]") + (entry.Enabled ? "" : "  [無効]");
                     if (!MatchesFilter(label)) continue;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField(entry.Tris.ToString("N0") + " tris", GUILayout.Width(110));
@@ -242,27 +258,55 @@ public class VRCAvatarLoadChecker : EditorWindow
         return label.IndexOf(_filter, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
+    private void ExportReport()
+    {
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string path = EditorUtility.SaveFilePanel(
+            "レポートを保存", "", "avatar-load-report-" + stamp + ".txt", "txt");
+        if (string.IsNullOrEmpty(path)) return;
+        try
+        {
+            File.WriteAllText(path, _report, new UTF8Encoding(true));
+            _exportStatus = "レポートを保存しました: " + path;
+        }
+        catch (Exception e)
+        {
+            _exportStatus = "レポート保存に失敗: " + e.Message;
+        }
+        Repaint();
+    }
+
     private void ExportCsv()
     {
         string path = EditorUtility.SaveFilePanel(
-            "Top一覧と気になる点をCSV保存", "", "avatar-load.csv", "csv");
+            "Top一覧と気になる点をCSV保存", "",
+            "avatar-load-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("kind,tris,verts,active,label");
+        sb.AppendLine("kind,tris,verts,active,enabled,label");
         for (int i = 0; i < _topRenderers.Count; i++)
         {
             RendererStat entry = _topRenderers[i];
             if (entry.Renderer == null) continue;
             string label = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
             sb.AppendLine("renderer," + entry.Tris + "," + entry.Verts + "," +
-                entry.Active + ",\"" + label + "\"");
+                entry.Active + "," + entry.Enabled + ",\"" + label + "\"");
         }
         for (int i = 0; i < _issues.Count; i++)
         {
             string label = _issues[i].Label.Replace("\"", "\"\"");
-            sb.AppendLine("issue,,,,\"" + label + "\"");
+            sb.AppendLine("issue,,,,,\"" + label + "\"");
         }
-        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+        try
+        {
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
+            _exportStatus = "CSVを保存しました: " + path;
+        }
+        catch (Exception e)
+        {
+            _exportStatus = "CSV保存に失敗: " + e.Message;
+        }
+        Repaint();
     }
 
     // ---- 対象の決定 ----
@@ -329,9 +373,11 @@ public class VRCAvatarLoadChecker : EditorWindow
         int meshRenderers = 0;
         int otherRenderers = 0;
         int materialSlots = 0;
+        int materialSlotsVisible = 0;
         int transparentSlots = 0;
         long trisTotal = 0;
         long trisActive = 0;
+        long trisActiveEnabled = 0;
         long vertsTotal = 0;
         long boneSlots = 0;
         long blendShapesTotal = 0;
@@ -359,6 +405,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         int shadowLights = 0;
         int missingScripts = 0;
         int clothCount = 0;
+        int particleCollision = 0;
+        int nullBoneRefs = 0;
         int colliderCount = 0;
         int rigidbodyCount = 0;
 
@@ -415,9 +463,17 @@ public class VRCAvatarLoadChecker : EditorWindow
                     if (smr.bones != null)
                     {
                         boneSlots += smr.bones.Length;
+                        int nullBonesHere = 0;
                         for (int b = 0; b < smr.bones.Length; b++)
                         {
                             if (smr.bones[b] != null) uniqueBones.Add(smr.bones[b]);
+                            else nullBonesHere++;
+                        }
+                        if (nullBonesHere > 0)
+                        {
+                            nullBoneRefs += nullBonesHere;
+                            AddIssue("ボーン参照がnullのSkinnedMeshRenderer（" +
+                                nullBonesHere + " 本）: " + go.name, go);
                         }
                     }
                     if (smr.sharedMesh != null)
@@ -438,7 +494,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     }
                     AccumulateRenderer(smr, smr.sharedMesh, active, uniqueMeshes, uniqueMaterials,
                         uniqueShaders, uniqueTextures, meshTrisCache, meshVertsCache, rendererStats,
-                        ref materialSlots, ref transparentSlots);
+                        ref materialSlots, ref transparentSlots, ref materialSlotsVisible);
                     continue;
                 }
 
@@ -453,7 +509,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     }
                     AccumulateRenderer(mr, mesh, active, uniqueMeshes, uniqueMaterials,
                         uniqueShaders, uniqueTextures, meshTrisCache, meshVertsCache, rendererStats,
-                        ref materialSlots, ref transparentSlots);
+                        ref materialSlots, ref transparentSlots, ref materialSlotsVisible);
                     continue;
                 }
 
@@ -463,7 +519,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     otherRenderers++;
                     AccumulateRenderer(genericRenderer, null, active, uniqueMeshes, uniqueMaterials,
                         uniqueShaders, uniqueTextures, meshTrisCache, meshVertsCache, rendererStats,
-                        ref materialSlots, ref transparentSlots);
+                        ref materialSlots, ref transparentSlots, ref materialSlotsVisible);
                     continue;
                 }
 
@@ -489,6 +545,10 @@ public class VRCAvatarLoadChecker : EditorWindow
                     {
                         AddIssue("ルートのAnimatorがHumanoidではありません: " + go.name, go);
                     }
+                    if (animator.avatar == null && go == target)
+                    {
+                        AddIssue("ルートのAnimatorにAvatarが未設定です: " + go.name, go);
+                    }
                     continue;
                 }
 
@@ -496,6 +556,11 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (ps != null)
                 {
                     particleSystems++;
+                    if (ps.collision.enabled)
+                    {
+                        particleCollision++;
+                        AddIssue("Particle Collision有効（衝突判定が重い）: " + go.name, go);
+                    }
                     int maxParticles = ps.main.maxParticles;
                     particleMaxTotal += maxParticles;
                     if (maxParticles > 1000)
@@ -553,6 +618,11 @@ public class VRCAvatarLoadChecker : EditorWindow
                     physBoneCount++;
                     physBoneAffectedEstimate += EstimatePhysBoneAffected(c);
                     physBoneColliderRefs += CountListField(c, "colliders");
+                    Transform physBoneRoot = GetTransformField(c, "rootTransform");
+                    if (physBoneRoot != null && !physBoneRoot.IsChildOf(target.transform))
+                    {
+                        AddIssue("PhysBoneのRoot Transformがアバター配下にありません: " + go.name, go);
+                    }
                 }
                 else if (typeName == "VRCPhysBoneCollider")
                 {
@@ -587,6 +657,10 @@ public class VRCAvatarLoadChecker : EditorWindow
             trisTotal += rendererStats[i].Tris;
             vertsTotal += rendererStats[i].Verts;
             if (rendererStats[i].Active) trisActive += rendererStats[i].Tris;
+            if (rendererStats[i].Active && rendererStats[i].Enabled)
+            {
+                trisActiveEnabled += rendererStats[i].Tris;
+            }
         }
 
         long textureBytes = 0;
@@ -705,16 +779,21 @@ public class VRCAvatarLoadChecker : EditorWindow
         sb.AppendLine("[描画]");
         sb.AppendLine("ポリゴン数 (tris, 合計): " + trisTotal.ToString("N0") +
             "（うちアクティブ " + trisActive.ToString("N0") + "）");
+        sb.AppendLine("ポリゴン数 (アクティブかつ有効なRendererのみ): " +
+            trisActiveEnabled.ToString("N0") +
+            "（目安ランクは合計ベースのまま。トグルで出し分けする分との差を見る用）");
         sb.AppendLine("頂点数 (verts, 合計): " + vertsTotal.ToString("N0"));
         sb.AppendLine("SkinnedMeshRenderer: " + skinnedRenderers + " / MeshRenderer: " + meshRenderers +
             " / その他Renderer: " + otherRenderers);
         sb.AppendLine("ユニークメッシュ: " + uniqueMeshes.Count + " (推定 " + (meshBytes / (1024f * 1024f)).ToString("F1") + " MB)");
         sb.AppendLine("ユニークマテリアル: " + uniqueMaterials.Count + "（透明 " + transparentMaterials +
-            "）/ マテリアルスロット: " + materialSlots + "（透明スロット " + transparentSlots + "）");
+            "）/ マテリアルスロット: " + materialSlots + "（透明スロット " + transparentSlots +
+            " / アクティブかつ有効な分 " + materialSlotsVisible + "）");
         sb.AppendLine("ユニークシェーダー: " + uniqueShaders.Count);
         sb.AppendLine("ユニークテクスチャ: " + uniqueTextures.Count + " (推定 " + textureMb.ToString("F1") + " MB)");
         sb.AppendLine("ボーン数（ユニーク）: " + uniqueBones.Count + " / ボーンスロット合計: " + boneSlots.ToString("N0"));
         sb.AppendLine("ブレンドシェイプ合計: " + blendShapesTotal.ToString("N0"));
+        if (nullBoneRefs > 0) sb.AppendLine("nullのボーン参照: " + nullBoneRefs + " 本（メッシュの変形が崩れる原因）");
         sb.AppendLine();
         sb.AppendLine("[揺れもの・接触]");
         sb.AppendLine("PhysBone: " + physBoneCount + " / 影響ボーン推定: " + physBoneAffectedEstimate.ToString("N0") +
@@ -730,7 +809,7 @@ public class VRCAvatarLoadChecker : EditorWindow
             "（最大 " + animatorParamsMax + "）");
         sb.AppendLine("Animator AlwaysAnimate: " + animatorAlways);
         sb.AppendLine("AudioSource: " + audioSources + "（うち2D " + audio2d + "）");
-        sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + "）");
+        sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + " / Collision有効 " + particleCollision + "）");
         sb.AppendLine("ライト: " + lights + "（影あり " + shadowLights + "）");
         sb.AppendLine("Missing Script: " + missingScripts);
         sb.AppendLine();
@@ -748,6 +827,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         if (contactSenders + contactReceivers > 64) sb.AppendLine("- Contactが多い。不要なSender/Receiverの整理を検討");
         if (lights > 0) sb.AppendLine("- アバター内のライトはランクと負荷の両面で不利。原則外す");
         if (missingScripts > 0) sb.AppendLine("- Missing Scriptがある。納品物にスクリプトが欠けていないか確認");
+        if (nullBoneRefs > 0) sb.AppendLine("- nullのボーン参照がある。ボーンの削除・差し替えで参照が切れていないか確認");
+        if (particleCollision > 0) sb.AppendLine("- Particle Collision有効なParticleSystemがある。アバターでは原則切る方向で確認");
         if (modularAvatarCount > 0) sb.AppendLine("- ModularAvatar系あり。ビルド後の実数値はMA適用後に変わる場合があります");
 
         _report = sb.ToString();
@@ -779,10 +860,12 @@ public class VRCAvatarLoadChecker : EditorWindow
         Dictionary<Mesh, long> meshVertsCache,
         List<RendererStat> rendererStats,
         ref int materialSlots,
-        ref int transparentSlots)
+        ref int transparentSlots,
+        ref int materialSlotsVisible)
     {
         Material[] materials = renderer.sharedMaterials;
         materialSlots += materials.Length;
+        if (active && renderer.enabled) materialSlotsVisible += materials.Length;
         for (int i = 0; i < materials.Length; i++)
         {
             Material mat = materials[i];
@@ -842,6 +925,7 @@ public class VRCAvatarLoadChecker : EditorWindow
         stat.Tris = tris;
         stat.Verts = verts;
         stat.Active = active;
+        stat.Enabled = renderer.enabled;
         rendererStats.Add(stat);
     }
 
