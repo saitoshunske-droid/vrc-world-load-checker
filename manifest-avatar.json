@@ -1,6 +1,6 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCAvatarLoadChecker.cs",
-  "sha256": "2e07f5ca22aeacc7146da17d60c287297aa13446cdb6aa38ed0ad35d6ff867b1",
-  "notes": "有効Renderer分のポリゴン/スロット表示、nullボーン・Avatar未設定・PhysBone Root外・Particle Collision検出、レポート保存と要約コピー"
+  "sha256": "f86b34341d0aaab55d77fbd1c541fd8f0b55af3c76e92485b106238006071b9a",
+  "notes": "Emission無効Particle・無効Animator等の誤検出削減、Skin Quality 4 Bones・Apply Root Motion・重いParticleモジュール検出、CSVにテクスチャ行とbytes列追加"
 }
