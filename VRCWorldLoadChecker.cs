@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.10.1
+// VRCWorldLoadChecker.cs  v3.11.1
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -37,9 +37,10 @@ public class VRCWorldLoadChecker : EditorWindow
         public bool Active;
         public bool Enabled;
         public bool ShadowsOnly;
+        public int Slots;
     }
 
-    public const string ToolVersion = "3.10.1";
+    public const string ToolVersion = "3.11.1";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -181,7 +182,7 @@ public class VRCWorldLoadChecker : EditorWindow
             foreach (var entry in _topRenderers)
             {
                 if (entry.Renderer == null) continue;
-                string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]") + (entry.Enabled ? "" : "  [無効]");
+                string label = GetPath(entry.Renderer.transform) + $"  [{entry.Slots} slots]" + (entry.Active ? "" : "  [非アクティブ]") + (entry.Enabled ? "" : "  [無効]");
                 if (!MatchesFilter(label)) continue;
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.LabelField($"{entry.Tris:N0} tris", GUILayout.Width(110));
@@ -200,6 +201,15 @@ public class VRCWorldLoadChecker : EditorWindow
             EditorGUILayout.Space();
             _showIssues = EditorGUILayout.Foldout(_showIssues, $"気になる点 {_issues.Count} 件（クリックで選択）", true);
             if (_showIssues) {
+            if (!string.IsNullOrEmpty(_filter))
+            {
+                int matchedIssues = 0;
+                foreach (var (issueLabel, _) in _issues)
+                {
+                    if (MatchesFilter(issueLabel)) matchedIssues++;
+                }
+                EditorGUILayout.LabelField($"絞り込み一致: {matchedIssues:N0} 件 / 全 {_issues.Count:N0} 件");
+            }
             foreach (var (label, target) in _issues)
             {
                 if (!MatchesFilter(label)) continue;
@@ -291,6 +301,7 @@ public class VRCWorldLoadChecker : EditorWindow
         long particleTrisEstimate = 0;
         long terrainTrees = 0; int terrainHeightmapMax = 0;
         int lights = 0, realtimeLights = 0, mixedLights = 0, bakedLights = 0, shadowLights = 0;
+        int lightsEnabled = 0, realtimeLightsEnabled = 0, shadowLightsEnabled = 0;
         int colliders = 0, meshColliders = 0, nonConvexMeshColliders = 0, triggerColliders = 0;
         int rigidbodies = 0, particles = 0, audioSources = 0, animators = 0, canvases = 0;
         int udonCount = 0, mirrors = 0, videoPlayers = 0, reflectionProbes = 0, realtimeProbes = 0;
@@ -300,6 +311,8 @@ public class VRCWorldLoadChecker : EditorWindow
         int postProcessVolumes = 0, pickups = 0, stations = 0, lightProbeGroups = 0, occlusionPortals = 0;
         int shadowCasters = 0, batchingStaticRenderers = 0, disabledRenderers = 0;
         int particleCollision = 0, animatorNoController = 0, probeMaxResolution = 0;
+        int particleNoise = 0, particleTrails = 0, particleSubEmitters = 0;
+        int audioNoClipPlayOnAwake = 0, enabledCameras = 0, directionalRealtimeEnabled = 0;
         int rigidbodyNonKinematic = 0;
         long particleMaxTotal = 0;
         long skinnedBones = 0, blendShapes = 0;
@@ -419,16 +432,28 @@ public class VRCWorldLoadChecker : EditorWindow
                                 Active = active,
                                 Enabled = genericRenderer.enabled,
                                 ShadowsOnly = genericRenderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly,
+                                Slots = genericRenderer.sharedMaterials.Length,
                             });
                         }
                         break;
                     }
                     case Light light:
+                    {
                         lights++;
-                        if (light.lightmapBakeType == LightmapBakeType.Realtime) realtimeLights++;
+                        // 無効化されたライトは点灯しないので、問題候補とグレード判定からは外す
+                        bool lightOn = active && light.enabled;
+                        if (lightOn) lightsEnabled++;
+                        if (lightOn && light.type == LightType.Directional &&
+                            light.lightmapBakeType == LightmapBakeType.Realtime)
+                            directionalRealtimeEnabled++;
+                        if (light.lightmapBakeType == LightmapBakeType.Realtime)
+                        {
+                            realtimeLights++;
+                            if (lightOn) realtimeLightsEnabled++;
+                        }
                         else if (light.lightmapBakeType == LightmapBakeType.Mixed) mixedLights++;
                         else bakedLights++;
-                        if (active && (light.type == LightType.Point || light.type == LightType.Spot)
+                        if (lightOn && (light.type == LightType.Point || light.type == LightType.Spot)
                             && light.range > 100f && _issues.Count < 200)
                         {
                             _issues.Add(($"Rangeが大きいライト ({light.range:F0}m): {light.name}", light.gameObject));
@@ -436,12 +461,14 @@ public class VRCWorldLoadChecker : EditorWindow
                         if (light.shadows != LightShadows.None)
                         {
                             shadowLights++;
-                            if (active && light.lightmapBakeType == LightmapBakeType.Realtime && _issues.Count < 200)
+                            if (lightOn) shadowLightsEnabled++;
+                            if (lightOn && light.lightmapBakeType == LightmapBakeType.Realtime && _issues.Count < 200)
                             {
                                 _issues.Add(($"影ありRealtimeライト: {light.name}", light.gameObject));
                             }
                         }
                         break;
+                    }
                     case Collider col:
                         colliders++;
                         if (col.isTrigger) triggerColliders++;
@@ -451,7 +478,7 @@ public class VRCWorldLoadChecker : EditorWindow
                             if (!mc.convex)
                             {
                                 nonConvexMeshColliders++;
-                                if (active && _issues.Count < 200)
+                                if (active && col.enabled && _issues.Count < 200)
                                 {
                                     _issues.Add(($"非Convex MeshCollider: {mc.name}", mc.gameObject));
                                 }
@@ -463,9 +490,24 @@ public class VRCWorldLoadChecker : EditorWindow
                         if (!rb.isKinematic) rigidbodyNonKinematic++;
                         break;
                     case ParticleSystem ps:
+                    {
                         particles++;
                         particleMaxTotal += ps.main.maxParticles;
-                        if (ps.collision.enabled)
+                        // Emissionが無効なら粒子が出ない（スクリプトからのEmitは対象外）ので問題候補にしない
+                        bool emitting = ps.emission.enabled;
+                        if (emitting && ps.noise.enabled) particleNoise++;
+                        if (emitting && ps.trails.enabled) particleTrails++;
+                        if (emitting && ps.subEmitters.enabled) particleSubEmitters++;
+                        if (active && emitting && _issues.Count < 200 &&
+                            (ps.noise.enabled || ps.trails.enabled || ps.subEmitters.enabled))
+                        {
+                            string modules = "";
+                            if (ps.noise.enabled) modules += "Noise ";
+                            if (ps.trails.enabled) modules += "Trails ";
+                            if (ps.subEmitters.enabled) modules += "SubEmitters ";
+                            _issues.Add(($"重いParticleモジュール有効 ({modules.Trim()}): {ps.name}", ps.gameObject));
+                        }
+                        if (emitting && ps.collision.enabled)
                         {
                             particleCollision++;
                             if (active && _issues.Count < 200)
@@ -473,21 +515,37 @@ public class VRCWorldLoadChecker : EditorWindow
                                 _issues.Add(($"Particle Collision有効（衝突判定が重い）: {ps.name}", ps.gameObject));
                             }
                         }
-                        if (active && ps.main.maxParticles > 1000 && _issues.Count < 200)
+                        if (active && emitting && ps.main.maxParticles > 1000 && _issues.Count < 200)
                         {
                             _issues.Add(($"最大粒子数 {ps.main.maxParticles:N0}: {ps.name}", ps.gameObject));
                         }
                         break;
+                    }
                     case AudioSource audio:
                         audioSources++;
                         if (audio.clip != null) uniqueAudioClips.Add(audio.clip);
                         if (audio.spatialBlend < 0.01f) audio2d++;
                         if (audio.playOnAwake) audioPlayOnAwake++;
+                        if (audio.enabled && audio.playOnAwake && audio.clip == null)
+                        {
+                            audioNoClipPlayOnAwake++;
+                            if (active && _issues.Count < 200)
+                                _issues.Add(($"PlayOnAwakeなのにAudioClipが未設定: {audio.name}", audio.gameObject));
+                        }
+                        break;
+                    case Camera cam:
+                        if (active && cam.enabled)
+                        {
+                            enabledCameras++;
+                            if (enabledCameras > 1 && _issues.Count < 200)
+                                _issues.Add(($"有効なCameraが複数あります（RenderTexture用途など意図的な場合は問題なし）: {cam.name}", cam.gameObject));
+                        }
                         break;
                     case Animator animator:
                         animators++;
-                        if (animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
-                        if (animator.runtimeAnimatorController == null)
+                        if (animator.enabled &&
+                            animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
+                        if (animator.enabled && animator.runtimeAnimatorController == null)
                         {
                             animatorNoController++;
                             if (active && _issues.Count < 200)
@@ -500,7 +558,7 @@ public class VRCWorldLoadChecker : EditorWindow
                         canvases++;
                         if (canvas.renderMode == RenderMode.WorldSpace) canvasWorld++;
                         else if (canvas.renderMode == RenderMode.ScreenSpaceOverlay) canvasOverlay++;
-                        if (canvas.renderMode == RenderMode.ScreenSpaceOverlay && active && _issues.Count < 200)
+                        if (canvas.enabled && canvas.renderMode == RenderMode.ScreenSpaceOverlay && active && _issues.Count < 200)
                         {
                             _issues.Add(($"ScreenSpaceOverlay Canvas（VRでは表示されない）: {canvas.name}", canvas.gameObject));
                         }
@@ -521,19 +579,23 @@ public class VRCWorldLoadChecker : EditorWindow
                         break;
                     }
                     case ReflectionProbe probe:
+                    {
                         reflectionProbes++;
-                        probeMaxResolution = Math.Max(probeMaxResolution, probe.resolution);
-                        if (active && probe.resolution >= 1024 && _issues.Count < 200)
+                        // 無効化されたProbeは描かれないので、解像度・Realtimeの判定からは外す
+                        if (probe.enabled)
+                            probeMaxResolution = Math.Max(probeMaxResolution, probe.resolution);
+                        if (active && probe.enabled && probe.resolution >= 1024 && _issues.Count < 200)
                         {
                             _issues.Add(($"解像度が大きいReflectionProbe ({probe.resolution}px): {probe.name}", probe.gameObject));
                         }
-                        if (probe.mode == ReflectionProbeMode.Realtime)
+                        if (probe.enabled && probe.mode == ReflectionProbeMode.Realtime)
                         {
                             realtimeProbes++;
                             if (active && _issues.Count < 200)
                                 _issues.Add(($"Realtime ReflectionProbe: {probe.name}", probe.gameObject));
                         }
                         break;
+                    }
                     case Terrain terrain:
                         terrains++;
                         if (terrain.terrainData != null)
@@ -700,12 +762,13 @@ public class VRCWorldLoadChecker : EditorWindow
             }
         }
 
+        string scopeLabel = _selectedOnly ? "選択オブジェクト配下" : "シーン全体";
         var sb = new StringBuilder();
-        sb.AppendLine($"[要約] {scene.name}");
+        sb.AppendLine($"[要約] {scene.name} / {DateTime.Now:yyyy-MM-dd HH:mm} / 対象: {scopeLabel}");
         sb.AppendLine($"近距離ポリゴン {trisVisibleEstimate:N0} / ドローコール推定 {drawCallEstimate:N0} / テクスチャ推定 {textureBytes / (1024f * 1024f):F0} MB / 気になる点 {_issues.Count} 件");
         long assetBytesTotal = meshBytes + textureBytes + audioBytes + lightmapBytes;
         sb.AppendLine($"アセット推定メモリ合計 {assetBytesTotal / (1024f * 1024f):F0} MB（メッシュ {meshBytes / (1024f * 1024f):F0} / テクスチャ {textureBytes / (1024f * 1024f):F0} / 音声 {audioBytes / (1024f * 1024f):F0} / ライトマップ {lightmapBytes / (1024f * 1024f):F0}）※ダウンロードサイズとは別");
-        sb.AppendLine("負荷グレード目安: " + EstimateGrade(trisVisibleEstimate, drawCallEstimate, textureBytes, realtimeLights, shadowLights));
+        sb.AppendLine("負荷グレード目安: " + EstimateGrade(trisVisibleEstimate, drawCallEstimate, textureBytes, realtimeLightsEnabled, shadowLightsEnabled));
         sb.AppendLine($"影キャスター {shadowCasters:N0} 件 ({shadowCasterTris:N0} tris を影描画でもう一度) / 透明スロット {transparentSlots:N0}");
         sb.AppendLine();
         sb.AppendLine($"シーン: {scene.name}");
@@ -734,16 +797,16 @@ public class VRCWorldLoadChecker : EditorWindow
         }
         sb.AppendLine();
         sb.AppendLine("[ライト・反射]");
-        sb.AppendLine($"ライト合計 {lights} (Realtime {realtimeLights} / Mixed {mixedLights} / Baked {bakedLights})");
-        sb.AppendLine($"影ありライト: {shadowLights}");
-        sb.AppendLine($"ReflectionProbe: {reflectionProbes}（うちRealtime {realtimeProbes} / 最大解像度 {probeMaxResolution}px）");
+        sb.AppendLine($"ライト合計 {lights}（有効かつアクティブ {lightsEnabled}） (Realtime {realtimeLights} / Mixed {mixedLights} / Baked {bakedLights})");
+        sb.AppendLine($"影ありライト: {shadowLights}（有効かつアクティブ {shadowLightsEnabled}）");
+        sb.AppendLine($"ReflectionProbe: {reflectionProbes}（うち有効なRealtime {realtimeProbes} / 有効分の最大解像度 {probeMaxResolution}px）");
         sb.AppendLine();
         sb.AppendLine("[物理・その他]");
         sb.AppendLine($"Collider: {colliders:N0} (MeshCollider {meshColliders} / 非Convex {nonConvexMeshColliders} / Trigger {triggerColliders})");
         sb.AppendLine($"Rigidbody: {rigidbodies:N0}（非Kinematic {rigidbodyNonKinematic:N0}）/ Joint: {joints:N0} / Cloth: {cloths:N0}");
-        sb.AppendLine($"ParticleSystem: {particles:N0}（最大粒子数合計 {particleMaxTotal:N0} / Collision有効 {particleCollision:N0}）");
-        sb.AppendLine($"AudioSource: {audioSources:N0}（2D {audio2d} / PlayOnAwake {audioPlayOnAwake}）/ ユニーククリップ: {uniqueAudioClips.Count:N0} (推定 {audioBytes / (1024f * 1024f):F1} MB, 合計 {audioSeconds:F0} 秒)");
-        sb.AppendLine($"Animator: {animators:N0}（AlwaysAnimate {animatorAlways} / Controller未設定 {animatorNoController}）/ Canvas: {canvases:N0}（WorldSpace {canvasWorld} / Overlay {canvasOverlay}） / Terrain: {terrains:N0}（木 {terrainTrees:N0} 本 / heightmap最大 {terrainHeightmapMax}）");
+        sb.AppendLine($"ParticleSystem: {particles:N0}（最大粒子数合計 {particleMaxTotal:N0} / Collision有効 {particleCollision:N0} / Noise {particleNoise:N0} / Trails {particleTrails:N0} / SubEmitters {particleSubEmitters:N0}）");
+        sb.AppendLine($"AudioSource: {audioSources:N0}（2D {audio2d} / PlayOnAwake {audioPlayOnAwake} / Clip未設定PlayOnAwake {audioNoClipPlayOnAwake}）/ ユニーククリップ: {uniqueAudioClips.Count:N0} (推定 {audioBytes / (1024f * 1024f):F1} MB, 合計 {audioSeconds:F0} 秒)");
+        sb.AppendLine($"Animator: {animators:N0}（AlwaysAnimate {animatorAlways} / Controller未設定 {animatorNoController}）/ Canvas: {canvases:N0}（WorldSpace {canvasWorld} / Overlay {canvasOverlay}） / 有効なCamera: {enabledCameras:N0} / Terrain: {terrains:N0}（木 {terrainTrees:N0} 本 / heightmap最大 {terrainHeightmapMax}）");
         sb.AppendLine($"UdonBehaviour: {udonCount:N0} / ミラー: {mirrors} / 動画プレイヤー: {videoPlayers}");
         sb.AppendLine($"Missing Script: {missingScripts:N0} / GraphicRaycaster: {graphicRaycasters:N0}");
         sb.AppendLine($"PostProcess Volume: {postProcessVolumes} / Pickup: {pickups} / Station: {stations} / LightProbeGroup: {lightProbeGroups} / Occlusion: {occlusionPortals}");
@@ -754,14 +817,17 @@ public class VRCWorldLoadChecker : EditorWindow
         if (uniqueMaterials.Count > 100) sb.AppendLine("- マテリアル数が多い。テクスチャアトラス化・共通化検討");
         if (transparentMaterials > 20) sb.AppendLine("- 透明マテリアルが多い。描画順とオーバードローに注意");
         if (shadowCasterTris > trisVisibleEstimate / 2 && shadowCasterTris > 100000) sb.AppendLine("- 影キャスターのポリゴンが多い。小物や遠景は影を切ると効く");
-        if (realtimeLights > 4) sb.AppendLine("- Realtimeライトが多い。Baked/Mixedへの移行検討");
-        if (shadowLights > 1) sb.AppendLine("- 影ありライトが複数。影は原則1灯に絞ると軽い");
+        if (realtimeLightsEnabled > 4) sb.AppendLine("- 有効なRealtimeライトが多い。Baked/Mixedへの移行検討");
+        if (shadowLightsEnabled > 1) sb.AppendLine("- 有効な影ありライトが複数。影は原則1灯に絞ると軽い");
         if (realtimeProbes > 0) sb.AppendLine("- RealtimeなReflectionProbeあり。Baked化できないか確認");
         if (nonConvexMeshColliders > 20) sb.AppendLine("- 非ConvexなMeshColliderが多い。簡易形状への置換検討");
         if (mirrors > 0) sb.AppendLine("- ミラーあり。解像度と映すレイヤーの絞り込みを確認");
         if (udonCount > 100) sb.AppendLine("- UdonBehaviourが多い。Update系の頻度・統合を確認");
         if (missingScripts > 0) sb.AppendLine("- Missing Scriptがある。納品物にスクリプトが欠けていないか確認");
         if (particleCollision > 0) sb.AppendLine("- Particle Collision有効なParticleSystemがある。衝突対象レイヤーと粒子数を確認");
+        if (particleNoise > 0) sb.AppendLine("- Particle Noise有効なParticleSystemがある。粒子数が多いとCPU負荷が増える");
+        if (directionalRealtimeEnabled > 1) sb.AppendLine("- 有効なRealtime Directionalライトが複数ある。太陽光は原則1灯に絞ると軽い");
+        if (enabledCameras > 1) sb.AppendLine("- 有効なCameraが複数ある。RenderTexture用途でなければ描画が重なる");
         if (rigidbodyNonKinematic > 100) sb.AppendLine("- 非KinematicなRigidbodyが多い。物理演算の対象を絞れないか確認");
         if (trisVisibleEstimate > 250000 || drawCallEstimate > 150)
             sb.AppendLine("- Quest/Android対応を考える場合、この規模は削減が前提になる目安");
@@ -892,6 +958,7 @@ public class VRCWorldLoadChecker : EditorWindow
             Active = active,
             Enabled = renderer.enabled,
             ShadowsOnly = renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly,
+            Slots = materials.Length,
         });
     }
 
@@ -1149,12 +1216,12 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("tris,verts,active,enabled,path");
+        sb.AppendLine("tris,verts,active,enabled,shadowsOnly,slots,path");
         foreach (var entry in _topRenderers)
         {
             if (entry.Renderer == null) continue;
             string objPath = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
-            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},\"{objPath}\"");
+            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},{entry.ShadowsOnly},{entry.Slots},\"{objPath}\"");
         }
         try
         {
@@ -1175,10 +1242,13 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("label");
+        sb.AppendLine("label,targetName,targetType");
         foreach (var (label, target) in _issues)
         {
-            sb.AppendLine("\"" + label.Replace("\"", "\"\"") + "\"");
+            string targetName = target != null ? target.name.Replace("\"", "\"\"") : "";
+            string targetType = target != null ? target.GetType().Name : "";
+            sb.AppendLine("\"" + label.Replace("\"", "\"\"") + "\",\"" +
+                targetName + "\"," + targetType);
         }
         try
         {
