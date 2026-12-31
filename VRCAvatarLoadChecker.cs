@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.2.1
+// VRCAvatarLoadChecker.cs  v1.3.1
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.2.1";
+    public const string ToolVersion = "1.3.1";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -193,7 +193,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     RendererStat entry = _topRenderers[i];
                     if (entry.Renderer == null) continue;
                     string label = GetPath(entry.Renderer.transform) + (entry.Active ? "" : "  [非アクティブ]") + (entry.Enabled ? "" : "  [無効]");
-                    if (!MatchesFilter(label)) continue;
+                    if (!MatchesFilter(label) && !MatchesFilter(entry.Tris.ToString())) continue;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField(entry.Tris.ToString("N0") + " tris", GUILayout.Width(110));
                     if (GUILayout.Button(label, EditorStyles.linkLabel))
@@ -212,6 +212,17 @@ public class VRCAvatarLoadChecker : EditorWindow
             _showIssues = EditorGUILayout.Foldout(_showIssues, "気になる点 " + _issues.Count + " 件（クリックで選択）", true);
             if (_showIssues)
             {
+                if (!string.IsNullOrEmpty(_filter))
+                {
+                    int matchedIssues = 0;
+                    for (int m = 0; m < _issues.Count; m++)
+                    {
+                        if (MatchesFilter(_issues[m].Label)) matchedIssues++;
+                    }
+                    EditorGUILayout.LabelField("絞り込み一致: " +
+                        matchedIssues.ToString("N0") + " 件 / 全 " +
+                        _issues.Count.ToString("N0") + " 件");
+                }
                 for (int i = 0; i < _issues.Count; i++)
                 {
                     Issue issue = _issues[i];
@@ -283,19 +294,27 @@ public class VRCAvatarLoadChecker : EditorWindow
             "avatar-load-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("kind,tris,verts,active,enabled,label");
+        sb.AppendLine("kind,tris,verts,active,enabled,label,bytes");
         for (int i = 0; i < _topRenderers.Count; i++)
         {
             RendererStat entry = _topRenderers[i];
             if (entry.Renderer == null) continue;
             string label = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
             sb.AppendLine("renderer," + entry.Tris + "," + entry.Verts + "," +
-                entry.Active + "," + entry.Enabled + ",\"" + label + "\"");
+                entry.Active + "," + entry.Enabled + ",\"" + label + "\",");
         }
         for (int i = 0; i < _issues.Count; i++)
         {
             string label = _issues[i].Label.Replace("\"", "\"\"");
-            sb.AppendLine("issue,,,,,\"" + label + "\"");
+            sb.AppendLine("issue,,,,,\"" + label + "\",");
+        }
+        for (int i = 0; i < _topTextures.Count; i++)
+        {
+            TextureStat texEntry = _topTextures[i];
+            if (texEntry.Tex == null) continue;
+            string texLabel = (texEntry.Tex.name + " (" + texEntry.Tex.width +
+                "x" + texEntry.Tex.height + ")").Replace("\"", "\"\"");
+            sb.AppendLine("texture,,,,,\"" + texLabel + "\"," + texEntry.Bytes);
         }
         try
         {
@@ -409,6 +428,11 @@ public class VRCAvatarLoadChecker : EditorWindow
         int nullBoneRefs = 0;
         int colliderCount = 0;
         int rigidbodyCount = 0;
+        int skinQualityBone4 = 0;
+        int particleNoise = 0;
+        int particleTrails = 0;
+        int particleSubEmitters = 0;
+        int audioNoClipPlayOnAwake = 0;
 
         HashSet<Mesh> uniqueMeshes = new HashSet<Mesh>();
         HashSet<Material> uniqueMaterials = new HashSet<Material>();
@@ -484,7 +508,12 @@ public class VRCAvatarLoadChecker : EditorWindow
                     {
                         AddIssue("メッシュが未設定のSkinnedMeshRenderer: " + go.name, go);
                     }
-                    if (smr.updateWhenOffscreen)
+                    if (smr.quality == SkinQuality.Bone4)
+                    {
+                        skinQualityBone4++;
+                        AddIssue("Skin Qualityが4 BonesのSkinnedMeshRenderer（スキニング負荷増）: " + go.name, go);
+                    }
+                    if (active && smr.enabled && smr.updateWhenOffscreen)
                     {
                         AddIssue("Update When Offscreenが有効なSkinnedMeshRenderer（常時スキニング）: " + go.name, go);
                     }
@@ -527,7 +556,8 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (animator != null)
                 {
                     animatorCount++;
-                    if (animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
+                    if (animator.enabled &&
+                        animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
                     if (animator.runtimeAnimatorController != null)
                     {
                         int layers = animator.layerCount;
@@ -537,7 +567,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                         if (layers > animatorLayersMax) animatorLayersMax = layers;
                         if (parameters > animatorParamsMax) animatorParamsMax = parameters;
                     }
-                    else
+                    else if (animator.enabled)
                     {
                         AddIssue("AnimatorControllerが未設定のAnimator: " + go.name, go);
                     }
@@ -549,6 +579,10 @@ public class VRCAvatarLoadChecker : EditorWindow
                     {
                         AddIssue("ルートのAnimatorにAvatarが未設定です: " + go.name, go);
                     }
+                    if (animator.applyRootMotion && go == target)
+                    {
+                        AddIssue("ルートのAnimatorでApply Root Motionが有効です（VRChatでは通常無効）: " + go.name, go);
+                    }
                     continue;
                 }
 
@@ -556,14 +590,27 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (ps != null)
                 {
                     particleSystems++;
-                    if (ps.collision.enabled)
+                    // Emissionが無効なら粒子が出ない（スクリプトからのEmitは対象外）ので問題候補にしない
+                    bool emitting = ps.emission.enabled;
+                    if (emitting && ps.noise.enabled) particleNoise++;
+                    if (emitting && ps.trails.enabled) particleTrails++;
+                    if (emitting && ps.subEmitters.enabled) particleSubEmitters++;
+                    if (emitting && (ps.noise.enabled || ps.trails.enabled || ps.subEmitters.enabled))
+                    {
+                        string modules = "";
+                        if (ps.noise.enabled) modules += "Noise ";
+                        if (ps.trails.enabled) modules += "Trails ";
+                        if (ps.subEmitters.enabled) modules += "SubEmitters ";
+                        AddIssue("重いParticleモジュール有効 (" + modules.Trim() + "): " + go.name, go);
+                    }
+                    if (emitting && ps.collision.enabled)
                     {
                         particleCollision++;
                         AddIssue("Particle Collision有効（衝突判定が重い）: " + go.name, go);
                     }
                     int maxParticles = ps.main.maxParticles;
                     particleMaxTotal += maxParticles;
-                    if (maxParticles > 1000)
+                    if (emitting && maxParticles > 1000)
                     {
                         AddIssue("最大粒子数 " + maxParticles.ToString("N0") + ": " + go.name, go);
                     }
@@ -574,7 +621,12 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (audio != null)
                 {
                     audioSources++;
-                    if (audio.spatialBlend < 0.01f) audio2d++;
+                    if (audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
+                    if (audio.enabled && audio.playOnAwake && audio.clip == null)
+                    {
+                        audioNoClipPlayOnAwake++;
+                        AddIssue("PlayOnAwakeなのにAudioClipが未設定: " + go.name, go);
+                    }
                     continue;
                 }
 
@@ -582,8 +634,11 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (light != null)
                 {
                     lights++;
-                    if (light.shadows != LightShadows.None) shadowLights++;
-                    AddIssue("アバター内のライト: " + go.name, go);
+                    if (active && light.enabled && light.shadows != LightShadows.None) shadowLights++;
+                    // 無効・非アクティブでもランクには数えられるので候補には残し、状態を明記する
+                    AddIssue("アバター内のライト" +
+                        ((active && light.enabled) ? "" : "（無効または非アクティブ。ランクには数えられます）") +
+                        ": " + go.name, go);
                     continue;
                 }
 
@@ -763,7 +818,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         string rankName = RankName(worst);
 
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("[要約] " + target.name + " / 目安ランク " + rankName +
+        sb.AppendLine("[要約] " + target.name + " / " +
+            DateTime.Now.ToString("yyyy-MM-dd HH:mm") + " / 目安ランク " + rankName +
             " / ポリゴン " + trisTotal.ToString("N0") + " tris" +
             " / マテリアルスロット " + materialSlots +
             " / テクスチャ推定 " + textureMb.ToString("F0") + " MB" +
@@ -793,6 +849,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         sb.AppendLine("ユニークテクスチャ: " + uniqueTextures.Count + " (推定 " + textureMb.ToString("F1") + " MB)");
         sb.AppendLine("ボーン数（ユニーク）: " + uniqueBones.Count + " / ボーンスロット合計: " + boneSlots.ToString("N0"));
         sb.AppendLine("ブレンドシェイプ合計: " + blendShapesTotal.ToString("N0"));
+        if (skinQualityBone4 > 0)
+            sb.AppendLine("Skin Qualityが4 BonesのSkinnedMeshRenderer: " + skinQualityBone4 + " 件");
         if (nullBoneRefs > 0) sb.AppendLine("nullのボーン参照: " + nullBoneRefs + " 本（メッシュの変形が崩れる原因）");
         sb.AppendLine();
         sb.AppendLine("[揺れもの・接触]");
@@ -808,9 +866,12 @@ public class VRCAvatarLoadChecker : EditorWindow
             "（最大 " + animatorLayersMax + "）/ パラメータ合計 " + animatorParamsTotal +
             "（最大 " + animatorParamsMax + "）");
         sb.AppendLine("Animator AlwaysAnimate: " + animatorAlways);
-        sb.AppendLine("AudioSource: " + audioSources + "（うち2D " + audio2d + "）");
-        sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + " / Collision有効 " + particleCollision + "）");
-        sb.AppendLine("ライト: " + lights + "（影あり " + shadowLights + "）");
+        sb.AppendLine("AudioSource: " + audioSources + "（うち2D " + audio2d +
+            " / Clip未設定PlayOnAwake " + audioNoClipPlayOnAwake + "）");
+        sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + " / Collision有効（放出中のみ） " + particleCollision +
+            " / Noise " + particleNoise + " / Trails " + particleTrails +
+            " / SubEmitters " + particleSubEmitters + "）");
+        sb.AppendLine("ライト: " + lights + "（有効かつアクティブで影あり " + shadowLights + "）");
         sb.AppendLine("Missing Script: " + missingScripts);
         sb.AppendLine();
         sb.AppendLine("[目安ランク内訳] 総合 " + rankName + " ※公式基準の完全再現ではありません");
@@ -829,6 +890,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         if (missingScripts > 0) sb.AppendLine("- Missing Scriptがある。納品物にスクリプトが欠けていないか確認");
         if (nullBoneRefs > 0) sb.AppendLine("- nullのボーン参照がある。ボーンの削除・差し替えで参照が切れていないか確認");
         if (particleCollision > 0) sb.AppendLine("- Particle Collision有効なParticleSystemがある。アバターでは原則切る方向で確認");
+        if (skinQualityBone4 > 0) sb.AppendLine("- Skin Qualityが4 Bonesのメッシュがある。見た目が変わらなければ2 Bones以下を検討");
+        if (particleNoise > 0) sb.AppendLine("- Particle Noise有効なParticleSystemがある。粒子数が多いとCPU負荷が増える");
         if (modularAvatarCount > 0) sb.AppendLine("- ModularAvatar系あり。ビルド後の実数値はMA適用後に変わる場合があります");
 
         _report = sb.ToString();
