@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.2.1  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.3.1  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.2.1";
+    public const string ToolVersion = "1.3.1";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -170,6 +170,10 @@ public class VRCSceneAuditor : EditorWindow
         {
             EditorGUIUtility.systemCopyBuffer = _report;
         }
+        if (GUILayout.Button("要約だけコピー"))
+        {
+            EditorGUIUtility.systemCopyBuffer = _summary;
+        }
         if (GUILayout.Button("レポートをファイル保存"))
         {
             ExportReport();
@@ -190,6 +194,26 @@ public class VRCSceneAuditor : EditorWindow
         }
 
         _filter = EditorGUILayout.TextField("検出リストの絞り込み", _filter);
+        if (!string.IsNullOrEmpty(_filter) && _categories.Count > 0)
+        {
+            int matchedTotal = 0;
+            foreach (Category matchedCategory in _categories)
+            {
+                if (MatchesFilter(matchedCategory.Title))
+                {
+                    matchedTotal += matchedCategory.Issues.Count;
+                }
+                else
+                {
+                    foreach (Issue matchedIssue in matchedCategory.Issues)
+                    {
+                        if (MatchesFilter(matchedIssue.Label)) matchedTotal++;
+                    }
+                }
+            }
+            EditorGUILayout.LabelField("絞り込み一致（表示分）: " +
+                matchedTotal.ToString("N0") + "件");
+        }
 
         _scroll = EditorGUILayout.BeginScrollView(_scroll);
 
@@ -288,12 +312,13 @@ public class VRCSceneAuditor : EditorWindow
             "scene-audit-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("category,label");
+        sb.AppendLine("categoryKey,category,label");
         foreach (Category category in _categories)
         {
             foreach (Issue issue in category.Issues)
             {
-                sb.AppendLine(CsvEscape(category.Title) + "," + CsvEscape(issue.Label));
+                sb.AppendLine(CsvEscape(category.Key) + "," +
+                    CsvEscape(category.Title) + "," + CsvEscape(issue.Label));
             }
         }
         try
@@ -350,6 +375,7 @@ public class VRCSceneAuditor : EditorWindow
         Category brokenRef = CreateCategory("brokenRef", "参照切れの疑い（nullマテリアル等）", true);
         Category udonDuplicate = CreateCategory("udonDuplicate", "UdonBehaviourの重複付与", true);
         Category extremeScale = CreateCategory("extremeScale", "極端なスケール（0 または絶対値100超）", false);
+        Category negativeScale = CreateCategory("negativeScale", "負のスケール（鏡像反転）", false);
         Category farPosition = CreateCategory("farPosition", "原点から遠い位置（10000m超）", false);
         Category deepHierarchy = CreateCategory("deepHierarchy", "深い階層（深さ15超、ルートを深さ1とする）", false);
         Category emptyObject = CreateCategory("emptyObject", "空のGameObject（Transformのみ・子なし）", false);
@@ -541,6 +567,13 @@ public class VRCSceneAuditor : EditorWindow
                         "localScale = (" + FormatFloat(scale.x) + ", " + FormatFloat(scale.y)
                         + ", " + FormatFloat(scale.z) + ")", prefix);
                 }
+                if (scale.x < 0f || scale.y < 0f || scale.z < 0f)
+                {
+                    AddIssue(negativeScale, go,
+                        "localScaleに負の値があります (" + FormatFloat(scale.x) + ", "
+                        + FormatFloat(scale.y) + ", " + FormatFloat(scale.z)
+                        + ")。法線・面の向きが反転する場合があります", prefix);
+                }
                 Vector3 position = t.position;
                 float distance = position.magnitude;
                 if (distance > FarDistance)
@@ -571,7 +604,9 @@ public class VRCSceneAuditor : EditorWindow
                 int missingCount = 0;
                 int udonHere = 0;
                 MeshFilter meshFilter = null;
-                bool hasMeshRenderer = false;
+                bool hasEnabledMeshRenderer = false;
+                bool hasCanvas = false;
+                bool hasGraphicRaycaster = false;
 
                 foreach (Component component in componentBuffer)
                 {
@@ -583,7 +618,9 @@ public class VRCSceneAuditor : EditorWindow
 
                     MeshFilter filter = component as MeshFilter;
                     if (filter != null) meshFilter = filter;
-                    if (component is MeshRenderer) hasMeshRenderer = true;
+                    MeshRenderer meshRenderer = component as MeshRenderer;
+                    if (meshRenderer != null && meshRenderer.enabled)
+                        hasEnabledMeshRenderer = true;
 
                     Renderer renderer = component as Renderer;
                     if (renderer != null)
@@ -592,13 +629,13 @@ public class VRCSceneAuditor : EditorWindow
                     }
 
                     SkinnedMeshRenderer skinned = component as SkinnedMeshRenderer;
-                    if (skinned != null && skinned.sharedMesh == null)
+                    if (skinned != null && skinned.enabled && skinned.sharedMesh == null)
                     {
                         AddIssue(brokenRef, go, "SkinnedMeshRendererのメッシュがnull", prefix);
                     }
 
                     MeshCollider meshCollider = component as MeshCollider;
-                    if (meshCollider != null && meshCollider.sharedMesh == null)
+                    if (meshCollider != null && meshCollider.enabled && meshCollider.sharedMesh == null)
                     {
                         AddIssue(brokenRef, go, "MeshColliderのメッシュがnull", prefix);
                     }
@@ -621,14 +658,26 @@ public class VRCSceneAuditor : EditorWindow
                     }
 
                     Animator animator = component as Animator;
-                    if (animator != null && animator.runtimeAnimatorController == null)
+                    if (animator != null && animator.enabled && go.activeInHierarchy &&
+                        animator.runtimeAnimatorController == null)
                     {
                         AddIssue(brokenRef, go,
                             "AnimatorのControllerがnull", prefix);
                     }
 
+                    if (component is Canvas) hasCanvas = true;
+
+                    AudioSource audioSource = component as AudioSource;
+                    if (audioSource != null && audioSource.enabled &&
+                        audioSource.playOnAwake && audioSource.clip == null)
+                    {
+                        AddIssue(brokenRef, go,
+                            "PlayOnAwakeなのにAudioClipが未設定", prefix);
+                    }
+
                     SpriteRenderer sprite = component as SpriteRenderer;
-                    if (sprite != null && sprite.sprite == null)
+                    if (sprite != null && sprite.enabled && go.activeInHierarchy &&
+                        sprite.sprite == null)
                     {
                         AddIssue(brokenRef, go, "SpriteRendererのスプライトがnull", prefix);
                     }
@@ -641,6 +690,7 @@ public class VRCSceneAuditor : EditorWindow
                     }
                     string vrcTypeName = FindVrcTypeName(type);
                     if (vrcTypeName != null) Increment(vrcCounts, vrcTypeName);
+                    if (type.Name == "GraphicRaycaster") hasGraphicRaycaster = true;
                     if (type.Name == "EventSystem")
                     {
                         Behaviour behaviour = component as Behaviour;
@@ -651,6 +701,12 @@ public class VRCSceneAuditor : EditorWindow
                     }
                 }
 
+                if (hasCanvas && !hasGraphicRaycaster)
+                {
+                    AddIssue(brokenRef, go,
+                        "CanvasにGraphicRaycasterがありません（UI入力が効かない疑い。表示専用なら問題なし）",
+                        prefix);
+                }
                 if (missingCount > 0)
                 {
                     AddIssue(missingScript, go,
@@ -662,7 +718,7 @@ public class VRCSceneAuditor : EditorWindow
                     AddIssue(udonDuplicate, go,
                         "UdonBehaviourが " + udonHere + " 個付いています", prefix);
                 }
-                if (meshFilter != null && hasMeshRenderer && meshFilter.sharedMesh == null)
+                if (meshFilter != null && hasEnabledMeshRenderer && meshFilter.sharedMesh == null)
                 {
                     AddIssue(brokenRef, go,
                         "MeshFilterのメッシュがnull（MeshRendererあり）", prefix);
@@ -719,7 +775,8 @@ public class VRCSceneAuditor : EditorWindow
             + "・デフォルト名 " + defaultName.Total.ToString("N0") + "）"
             + " / ルート直下 " + rootTotal.ToString("N0")
             + " / 最大の深さ " + maxDepth.ToString("N0")
-            + " / UdonBehaviour " + udonTotal.ToString("N0");
+            + " / UdonBehaviour " + udonTotal.ToString("N0")
+            + " / " + DateTime.Now.ToString("yyyy-MM-dd HH:mm");
 
         StringBuilder stats = new StringBuilder();
         stats.AppendLine("[シーン]");
@@ -802,6 +859,10 @@ public class VRCSceneAuditor : EditorWindow
         {
             stats.AppendLine("- 全てDefaultレイヤー。レイヤー運用をしていないなら問題なし");
         }
+        if (negativeScale.Total > 0)
+        {
+            stats.AppendLine("- 負のスケールのオブジェクトがある。鏡像反転が意図的か、法線と当たり判定を確認");
+        }
         if (editorOnlyCount > 0)
         {
             stats.AppendLine("- EditorOnlyタグのオブジェクトがある。ビルドに含まれない前提か、付け忘れ・付け間違いか確認");
@@ -877,6 +938,8 @@ public class VRCSceneAuditor : EditorWindow
     private void CheckMaterials(Renderer renderer, GameObject go, string prefix, Category category)
     {
         string rendererType = renderer.GetType().Name;
+        // SpriteMaskはマテリアルを持たないのが通常。無効化されたRendererは描かれないので対象外
+        if (rendererType == "SpriteMask" || !renderer.enabled) return;
         Material[] materials = renderer.sharedMaterials;
         if (materials == null || materials.Length == 0)
         {
