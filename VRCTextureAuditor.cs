@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.2.1
+// VRCTextureAuditor.cs  v1.3.1
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.2.1";
+    public const string ToolVersion = "1.3.1";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -64,6 +64,9 @@ public class VRCTextureAuditor : EditorWindow
         public TextureImporterType TextureType;
         public bool StreamingMipmaps;
         public int AnisoLevel;
+        public FilterMode FilterMode;
+        public TextureWrapMode WrapMode;
+        public bool AlphaIsTransparency;
         public bool AndroidOverridden;
         public int AndroidMaxTextureSize;
         public TextureImporterFormat AndroidFormat;
@@ -179,7 +182,8 @@ public class VRCTextureAuditor : EditorWindow
                     if (info.Texture == null) continue;
                     // パスだけでなく圧縮形式名（ASTC、DXT等）でも絞り込めるようにする
                     if (!MatchesFilter(info.Path) &&
-                        !MatchesFilter(info.Format.ToString())) continue;
+                        !MatchesFilter(info.Format.ToString()) &&
+                        !MatchesFilter(info.TextureType.ToString())) continue;
                     topMatched++;
                     EditorGUILayout.BeginHorizontal();
                     EditorGUILayout.LabelField(FormatBytes(info.Bytes), GUILayout.Width(90));
@@ -377,6 +381,9 @@ public class VRCTextureAuditor : EditorWindow
             info.TextureType = importer.textureType;
             info.StreamingMipmaps = importer.streamingMipmaps;
             info.AnisoLevel = importer.anisoLevel;
+            info.FilterMode = importer.filterMode;
+            info.WrapMode = importer.wrapMode;
+            info.AlphaIsTransparency = importer.alphaIsTransparency;
             TextureImporterPlatformSettings android =
                 importer.GetPlatformTextureSettings("Android");
             if (android != null && android.overridden)
@@ -393,6 +400,9 @@ public class VRCTextureAuditor : EditorWindow
             info.SRGB = false;
             info.MaxTextureSize = 0;
             info.TextureType = TextureImporterType.Default;
+            info.FilterMode = FilterMode.Bilinear;
+            info.WrapMode = TextureWrapMode.Clamp;
+            info.AlphaIsTransparency = false;
         }
         return info;
     }
@@ -424,21 +434,34 @@ public class VRCTextureAuditor : EditorWindow
         }
 
         // 小さいテクスチャはミップマップ無しでも影響が小さいので、最大辺128px以上を対象にする。
-        // Sprite (2D and UI) はミップマップ無し・非2の累乗が通常の設定なので対象外（誤検出削減）
-        bool isSprite = info.HasImporter &&
-            info.TextureType == TextureImporterType.Sprite;
-        if (!info.HasMipmap && maxDim >= 128 && !isSprite)
+        // Sprite / GUI / Cursor / Cookie はミップマップ無し・非2の累乗が通常の設定なので対象外（誤検出削減）
+        bool isUiLike = info.HasImporter &&
+            (info.TextureType == TextureImporterType.Sprite ||
+             info.TextureType == TextureImporterType.GUI ||
+             info.TextureType == TextureImporterType.Cursor ||
+             info.TextureType == TextureImporterType.Cookie);
+        if (!info.HasMipmap && maxDim >= 128 && !isUiLike)
         {
             AddIssue(info, "ミップマップ無し",
                 "ミップマップがありません。遠距離でちらつきや描画帯域の増加につながる場合があります" +
                 "（UI用途では意図的な場合があります）");
         }
 
-        if (!isSprite && (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
+        if (!isUiLike && (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
         {
             AddIssue(info, "2の累乗でない",
                 "解像度が2の累乗ではありません (" + info.Width + "x" + info.Height +
                 ")。圧縮やミップマップの制約を受ける場合があります");
+        }
+
+        // Repeatラッピングは2の累乗でないと一部プラットフォームでClampに落ちる場合がある
+        if (info.HasImporter && !isUiLike && info.WrapMode == TextureWrapMode.Repeat &&
+            (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
+        {
+            AddIssue(info, "Repeatなのに2の累乗でない",
+                "Wrap ModeがRepeatですが解像度が2の累乗ではありません (" +
+                info.Width + "x" + info.Height +
+                ")。一部プラットフォームで繰り返しが効かなくなる場合があります");
         }
 
         if (info.HasImporter && LooksLikeNormalMap(info.Name) &&
@@ -483,24 +506,41 @@ public class VRCTextureAuditor : EditorWindow
             }
 
             // 大きいテクスチャはStreaming Mipmapsで必要なミップだけ読み込むとメモリを抑えられる
-            if (info.HasMipmap && maxDim >= 1024 && !info.StreamingMipmaps && !isSprite)
+            if (info.HasMipmap && maxDim >= 1024 && !info.StreamingMipmaps && !isUiLike)
             {
                 AddIssue(info, "Streaming Mipmaps無効",
                     "1024px以上でミップマップがありますがStreaming Mipmapsが無効です。" +
                     "有効化すると遠距離でのメモリ使用量を抑えられる場合があります（要確認）");
             }
 
-            if (info.AnisoLevel >= 8 && maxDim >= 512)
+            // Filter ModeがPointなら異方性フィルタリングは効かないので対象外
+            if (info.AnisoLevel >= 8 && maxDim >= 512 && !isUiLike &&
+                info.FilterMode != FilterMode.Point)
             {
                 AddIssue(info, "Anisoが高い",
                     "異方性フィルタリング (Aniso Level " + info.AnisoLevel +
                     ") が高めです。床・地面など斜めに見る面以外では下げても見た目が変わりにくい場合があります");
             }
 
-            if (info.TextureType == TextureImporterType.NormalMap && info.SRGB)
+            if (info.SRGB &&
+                (info.TextureType == TextureImporterType.NormalMap ||
+                 info.TextureType == TextureImporterType.SingleChannel ||
+                 info.TextureType == TextureImporterType.Lightmap ||
+                 info.TextureType == TextureImporterType.DirectionalLightmap ||
+                 info.TextureType == TextureImporterType.Shadowmask))
             {
                 AddIssue(info, "sRGB設定の疑い",
-                    "Normal Map設定ですがsRGBが有効です。法線マップでは通常sRGBは無効にします（要確認）");
+                    "Texture Typeが " + info.TextureType +
+                    " ですがsRGBが有効です。データ系テクスチャでは通常sRGBは無効にします（要確認）");
+            }
+
+            if (info.TextureType == TextureImporterType.Sprite &&
+                !info.AlphaIsTransparency && HasAlphaFormat(info.Format))
+            {
+                AddIssue(info, "Alpha is Transparency無効",
+                    "Spriteでアルファを持つ形式 (" + info.Format +
+                    ") ですがAlpha is Transparencyが無効です。" +
+                    "透明部分の縁に色がにじむ場合があります（要確認）");
             }
         }
     }
@@ -514,6 +554,17 @@ public class VRCTextureAuditor : EditorWindow
         entry.Target = info.Texture;
         entry.Bytes = info.Bytes;
         _issues.Add(entry);
+    }
+
+    private static bool HasAlphaFormat(TextureFormat format)
+    {
+        string name = format.ToString();
+        return name.IndexOf("RGBA", StringComparison.Ordinal) >= 0 ||
+            name.IndexOf("ARGB", StringComparison.Ordinal) >= 0 ||
+            name.IndexOf("BGRA", StringComparison.Ordinal) >= 0 ||
+            name.IndexOf("DXT5", StringComparison.Ordinal) >= 0 ||
+            name.IndexOf("BC7", StringComparison.Ordinal) >= 0 ||
+            name.IndexOf("ASTC", StringComparison.Ordinal) >= 0;
     }
 
     private static bool IsPowerOfTwo(int value)
@@ -590,6 +641,7 @@ public class VRCTextureAuditor : EditorWindow
         int streamingCount = 0;
         int highAnisoCount = 0;
         Dictionary<string, int> formatCounts = new Dictionary<string, int>();
+        Dictionary<string, int> typeCounts = new Dictionary<string, int>();
         foreach (TextureInfo info in _textures)
         {
             if (info.Issues.Count > 0) issueTextureCount++;
@@ -604,6 +656,10 @@ public class VRCTextureAuditor : EditorWindow
             int count;
             if (!formatCounts.TryGetValue(formatName, out count)) count = 0;
             formatCounts[formatName] = count + 1;
+            string typeName = info.HasImporter ? info.TextureType.ToString() : "(インポーターなし)";
+            int typeCount;
+            if (!typeCounts.TryGetValue(typeName, out typeCount)) typeCount = 0;
+            typeCounts[typeName] = typeCount + 1;
         }
 
         Dictionary<string, int> categoryCounts = new Dictionary<string, int>();
@@ -615,7 +671,8 @@ public class VRCTextureAuditor : EditorWindow
         }
 
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("[要約] NautilusⅡ Texture Auditor v" + ToolVersion);
+        sb.AppendLine("[要約] NautilusⅡ Texture Auditor v" + ToolVersion +
+            " / " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
         sb.AppendLine("テクスチャ総数 " + _textures.Count + " 件 / 推定メモリ合計 " +
             FormatBytes(_totalBytes) + " / 問題候補 " + _issues.Count +
             " 件（対象テクスチャ " + issueTextureCount + " 枚）");
@@ -667,6 +724,17 @@ public class VRCTextureAuditor : EditorWindow
             sb.AppendLine(formatName + ": " + formatCounts[formatName] + " 件");
         }
         sb.AppendLine();
+        sb.AppendLine("[Texture Typeの内訳]");
+        List<string> typeNames = new List<string>(typeCounts.Keys);
+        typeNames.Sort(delegate (string a, string b)
+        {
+            return typeCounts[b].CompareTo(typeCounts[a]);
+        });
+        foreach (string typeName in typeNames)
+        {
+            sb.AppendLine(typeName + ": " + typeCounts[typeName] + " 件");
+        }
+        sb.AppendLine();
         sb.AppendLine("[推定メモリの大きい順 Top 30]");
         for (int i = 0; i < _topTextures.Count; i++)
         {
@@ -710,7 +778,7 @@ public class VRCTextureAuditor : EditorWindow
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("path,name,width,height,estimatedBytes,estimatedMB,format," +
-                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
+                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,filterMode,wrapMode,alphaIsTransparency,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
             foreach (TextureInfo info in _textures)
             {
                 double megaBytes = info.Bytes / (1024.0 * 1024.0);
@@ -728,6 +796,9 @@ public class VRCTextureAuditor : EditorWindow
                 sb.Append(info.HasImporter ? info.TextureType.ToString() : "").Append(",");
                 sb.Append(info.HasImporter ? (info.StreamingMipmaps ? "true" : "false") : "").Append(",");
                 sb.Append(info.HasImporter ? info.AnisoLevel.ToString() : "").Append(",");
+                sb.Append(info.HasImporter ? info.FilterMode.ToString() : "").Append(",");
+                sb.Append(info.HasImporter ? info.WrapMode.ToString() : "").Append(",");
+                sb.Append(info.HasImporter ? (info.AlphaIsTransparency ? "true" : "false") : "").Append(",");
                 sb.Append(info.AndroidOverridden ? "true" : "false").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidMaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidFormat.ToString() : "").Append(",");
