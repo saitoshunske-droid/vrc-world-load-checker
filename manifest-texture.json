@@ -1,6 +1,6 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCTextureAuditor.cs",
-  "sha256": "5c98e716249ade0f4d5c840c4dcf7c6eb338ec3148599c3f52744e74962c61ee",
-  "notes": "Sprite設定の誤検出削減、Streaming Mipmaps無効・Aniso高めの検出、形式名での絞り込み"
+  "sha256": "2e2444614233bb9952bbb2d3a591f0d7b2047986ebc8a0c1f285727334250cb7",
+  "notes": "GUI/Cursor/Cookieの誤検出削減、Repeatなのに2の累乗でない・sRGB疑い対象拡張・Alpha is Transparency検出、CSV列とTexture Type内訳追加"
 }
