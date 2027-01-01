@@ -1,6 +1,6 @@
 {
-  "version": "3.11.2",
+  "version": "3.12.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "c34a626cf1a3dba2f619c430df352c0f32d3c90a82d95f64308bd6ab573c478b",
-  "notes": "非アクティブRigidbody・Emission無効Particle・無効AudioSourceを負荷判定から除外（誤検出削減）"
+  "sha256": "c147be1d80f87b13c8c526672f184bc00d7d06a72a569df1e28fe96ccecd47a3",
+  "notes": "Continuous系の衝突判定Rigidbodyの検出と統計表示を追加"
 }
