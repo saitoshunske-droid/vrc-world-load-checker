@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.4.0
+// VRCTextureAuditor.cs  v1.4.1
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.0";
+    public const string ToolVersion = "1.4.1";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -799,7 +799,7 @@ public class VRCTextureAuditor : EditorWindow
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("path,name,width,height,estimatedBytes,estimatedMB,format," +
-                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,filterMode,wrapMode,alphaIsTransparency,androidOverridden,androidMaxTextureSize,androidFormat,issueCount,issues");
+                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,filterMode,wrapMode,alphaIsTransparency,androidOverridden,androidMaxTextureSize,androidFormat,effectiveMaxSize,issueCount,issues");
             foreach (TextureInfo info in _textures)
             {
                 double megaBytes = info.Bytes / (1024.0 * 1024.0);
@@ -823,6 +823,10 @@ public class VRCTextureAuditor : EditorWindow
                 sb.Append(info.AndroidOverridden ? "true" : "false").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidMaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidFormat.ToString() : "").Append(",");
+                int maxDim = Math.Max(info.Width, info.Height);
+                int effectiveMaxSize = (info.HasImporter && info.MaxTextureSize > 0)
+                    ? Math.Min(maxDim, info.MaxTextureSize) : maxDim;
+                sb.Append(effectiveMaxSize).Append(",");
                 sb.Append(info.Issues.Count).Append(",");
                 sb.AppendLine(CsvEscape(string.Join(" / ", info.Issues.ToArray())));
             }
