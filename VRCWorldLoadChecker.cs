@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.12.0
+// VRCWorldLoadChecker.cs  v3.12.1
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -40,7 +40,7 @@ public class VRCWorldLoadChecker : EditorWindow
         public int Slots;
     }
 
-    public const string ToolVersion = "3.12.0";
+    public const string ToolVersion = "3.12.1";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -1226,12 +1226,12 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("tris,verts,active,enabled,shadowsOnly,slots,path");
+        sb.AppendLine("tris,verts,active,enabled,shadowsOnly,slots,rendererType,path");
         foreach (var entry in _topRenderers)
         {
             if (entry.Renderer == null) continue;
             string objPath = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
-            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},{entry.ShadowsOnly},{entry.Slots},\"{objPath}\"");
+            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},{entry.ShadowsOnly},{entry.Slots},{entry.Renderer.GetType().Name},\"{objPath}\"");
         }
         try
         {
