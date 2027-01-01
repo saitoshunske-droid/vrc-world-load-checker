@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.4.0  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.4.1  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.0";
+    public const string ToolVersion = "1.4.1";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -312,13 +312,17 @@ public class VRCSceneAuditor : EditorWindow
             "scene-audit-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("categoryKey,category,label");
+        sb.AppendLine("categoryKey,category,label,targetName,targetType");
         foreach (Category category in _categories)
         {
             foreach (Issue issue in category.Issues)
             {
+                string targetName = issue.Target != null ? issue.Target.name : "";
+                string targetType = issue.Target != null
+                    ? issue.Target.GetType().Name : "";
                 sb.AppendLine(CsvEscape(category.Key) + "," +
-                    CsvEscape(category.Title) + "," + CsvEscape(issue.Label));
+                    CsvEscape(category.Title) + "," + CsvEscape(issue.Label) + "," +
+                    CsvEscape(targetName) + "," + CsvEscape(targetType));
             }
         }
         try
