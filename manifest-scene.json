@@ -1,6 +1,6 @@
 {
-  "version": "1.3.1",
+  "version": "1.3.2",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCSceneAuditor.cs",
-  "sha256": "34267265a7e3eb56badd83940f100e5e8af6645080f0b4e610c4ff15d8c0d21d",
-  "notes": "SpriteMask・無効Rendererの誤検出削減、負のスケール・GraphicRaycaster無しCanvas・Clip未設定PlayOnAwake検出、要約コピーとCSVカテゴリキー列追加"
+  "sha256": "9f309a6f8e10dd9cb989cbe01605539c51cf54593ca914e9346b7782d6a42d5f",
+  "notes": "無効CanvasのGraphicRaycaster警告と非アクティブAudioSourceの警告を除外"
 }
