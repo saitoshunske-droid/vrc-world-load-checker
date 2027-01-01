@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.3.2
+// VRCTextureAuditor.cs  v1.4.0
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.3.2";
+    public const string ToolVersion = "1.4.0";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -535,6 +535,24 @@ public class VRCTextureAuditor : EditorWindow
                 AddIssue(info, "sRGB設定の疑い",
                     "Texture Typeが " + info.TextureType +
                     " ですがsRGBが有効です。データ系テクスチャでは通常sRGBは無効にします（要確認）");
+            }
+
+            // Trilinearはミップマップ間の補間なので、ミップが無いと効果が無い
+            if (!info.HasMipmap && info.FilterMode == FilterMode.Trilinear && !isUiLike)
+            {
+                AddIssue(info, "Trilinearなのにミップマップ無し",
+                    "Filter ModeがTrilinearですがミップマップがありません。" +
+                    "ミップマップを有効化するか、Bilinearへの変更を検討してください（要確認）");
+            }
+
+            // Android上書きが本体の上限より大きいと、Quest側だけ重くなる
+            if (info.AndroidOverridden && info.MaxTextureSize > 0 &&
+                info.AndroidMaxTextureSize > info.MaxTextureSize)
+            {
+                AddIssue(info, "Android上書きが本体より大きい",
+                    "Android向け上書きのmaxTextureSize (" + info.AndroidMaxTextureSize +
+                    ") が本体のmaxTextureSize (" + info.MaxTextureSize +
+                    ") より大きいです。Quest向けでは本体以下を検討してください");
             }
 
             if (info.TextureType == TextureImporterType.Sprite &&
