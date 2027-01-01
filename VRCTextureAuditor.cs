@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.3.1
+// VRCTextureAuditor.cs  v1.3.2
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.3.1";
+    public const string ToolVersion = "1.3.2";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -410,8 +410,11 @@ public class VRCTextureAuditor : EditorWindow
     private void DetectIssues(TextureInfo info)
     {
         int maxDim = Math.Max(info.Width, info.Height);
+        // maxTextureSizeで縮小される分は実効サイズで判定する（2048超の誤検出削減）
+        int effectiveMaxDim = (info.HasImporter && info.MaxTextureSize > 0)
+            ? Math.Min(maxDim, info.MaxTextureSize) : maxDim;
 
-        if (maxDim > 2048)
+        if (effectiveMaxDim > 2048)
         {
             AddIssue(info, "2048超",
                 "最大辺が2048pxを超えています (" + info.Width + "x" + info.Height +
@@ -506,7 +509,7 @@ public class VRCTextureAuditor : EditorWindow
             }
 
             // 大きいテクスチャはStreaming Mipmapsで必要なミップだけ読み込むとメモリを抑えられる
-            if (info.HasMipmap && maxDim >= 1024 && !info.StreamingMipmaps && !isUiLike)
+            if (info.HasMipmap && effectiveMaxDim >= 1024 && !info.StreamingMipmaps && !isUiLike)
             {
                 AddIssue(info, "Streaming Mipmaps無効",
                     "1024px以上でミップマップがありますがStreaming Mipmapsが無効です。" +
@@ -514,7 +517,7 @@ public class VRCTextureAuditor : EditorWindow
             }
 
             // Filter ModeがPointなら異方性フィルタリングは効かないので対象外
-            if (info.AnisoLevel >= 8 && maxDim >= 512 && !isUiLike &&
+            if (info.AnisoLevel >= 8 && effectiveMaxDim >= 512 && !isUiLike &&
                 info.FilterMode != FilterMode.Point)
             {
                 AddIssue(info, "Anisoが高い",
