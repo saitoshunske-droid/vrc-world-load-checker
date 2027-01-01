@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.3.2  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.4.0  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.3.2";
+    public const string ToolVersion = "1.4.0";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -501,6 +501,11 @@ public class VRCSceneAuditor : EditorWindow
                 {
                     AddIssue(defaultName, go, "デフォルト名「" + objectName + "」", prefix);
                 }
+                if (objectName.Trim().Length == 0)
+                {
+                    AddIssue(nameSpace, go,
+                        "名前が空白のみです（検索・参照で見つけにくくなります）", prefix);
+                }
                 bool trailingSpace = objectName.Length > 0
                     && (objectName[objectName.Length - 1] == ' '
                         || objectName[objectName.Length - 1] == '\t'
@@ -566,6 +571,13 @@ public class VRCSceneAuditor : EditorWindow
                     AddIssue(extremeScale, go,
                         "localScale = (" + FormatFloat(scale.x) + ", " + FormatFloat(scale.y)
                         + ", " + FormatFloat(scale.z) + ")", prefix);
+                }
+                if (scale.x == 0f || scale.y == 0f || scale.z == 0f)
+                {
+                    AddIssue(brokenRef, go,
+                        "localScaleに0があります (" + FormatFloat(scale.x) + ", "
+                        + FormatFloat(scale.y) + ", " + FormatFloat(scale.z)
+                        + ")。子オブジェクトも含めて表示・判定が消える場合があります", prefix);
                 }
                 if (scale.x < 0f || scale.y < 0f || scale.z < 0f)
                 {
