@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.11.2
+// VRCWorldLoadChecker.cs  v3.12.0
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -40,7 +40,7 @@ public class VRCWorldLoadChecker : EditorWindow
         public int Slots;
     }
 
-    public const string ToolVersion = "3.11.2";
+    public const string ToolVersion = "3.12.0";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -314,6 +314,7 @@ public class VRCWorldLoadChecker : EditorWindow
         int particleNoise = 0, particleTrails = 0, particleSubEmitters = 0;
         int audioNoClipPlayOnAwake = 0, enabledCameras = 0, directionalRealtimeEnabled = 0;
         int rigidbodyNonKinematic = 0;
+        int rigidbodyContinuous = 0;
         long particleMaxTotal = 0;
         long skinnedBones = 0, blendShapes = 0;
         long drawCallEstimate = 0;
@@ -487,6 +488,14 @@ public class VRCWorldLoadChecker : EditorWindow
                         break;
                     case Rigidbody rb:
                         rigidbodies++;
+                        // Continuous系はすり抜け防止の代わりに物理演算が重くなる
+                        if (active && !rb.isKinematic &&
+                            rb.collisionDetectionMode != CollisionDetectionMode.Discrete)
+                        {
+                            rigidbodyContinuous++;
+                            if (_issues.Count < 200)
+                                _issues.Add(($"Continuous系の衝突判定Rigidbody ({rb.collisionDetectionMode}): {rb.name}", rb.gameObject));
+                        }
                         // 非アクティブなRigidbodyは物理演算されないので、負荷判定の対象から外す
                         if (active && !rb.isKinematic) rigidbodyNonKinematic++;
                         break;
@@ -804,7 +813,7 @@ public class VRCWorldLoadChecker : EditorWindow
         sb.AppendLine();
         sb.AppendLine("[物理・その他]");
         sb.AppendLine($"Collider: {colliders:N0} (MeshCollider {meshColliders} / 非Convex {nonConvexMeshColliders} / Trigger {triggerColliders})");
-        sb.AppendLine($"Rigidbody: {rigidbodies:N0}（非Kinematic {rigidbodyNonKinematic:N0}）/ Joint: {joints:N0} / Cloth: {cloths:N0}");
+        sb.AppendLine($"Rigidbody: {rigidbodies:N0}（非Kinematic {rigidbodyNonKinematic:N0} / Continuous系 {rigidbodyContinuous:N0}）/ Joint: {joints:N0} / Cloth: {cloths:N0}");
         sb.AppendLine($"ParticleSystem: {particles:N0}（最大粒子数合計 {particleMaxTotal:N0} / Collision有効 {particleCollision:N0} / Noise {particleNoise:N0} / Trails {particleTrails:N0} / SubEmitters {particleSubEmitters:N0}）");
         sb.AppendLine($"AudioSource: {audioSources:N0}（2D {audio2d} / PlayOnAwake {audioPlayOnAwake} / Clip未設定PlayOnAwake {audioNoClipPlayOnAwake}）/ ユニーククリップ: {uniqueAudioClips.Count:N0} (推定 {audioBytes / (1024f * 1024f):F1} MB, 合計 {audioSeconds:F0} 秒)");
         sb.AppendLine($"Animator: {animators:N0}（AlwaysAnimate {animatorAlways} / Controller未設定 {animatorNoController}）/ Canvas: {canvases:N0}（WorldSpace {canvasWorld} / Overlay {canvasOverlay}） / 有効なCamera: {enabledCameras:N0} / Terrain: {terrains:N0}（木 {terrainTrees:N0} 本 / heightmap最大 {terrainHeightmapMax}）");
