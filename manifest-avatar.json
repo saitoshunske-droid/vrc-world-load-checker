@@ -1,6 +1,6 @@
 {
-  "version": "1.3.2",
+  "version": "1.4.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCAvatarLoadChecker.cs",
-  "sha256": "cec3b3bc4eea4a79e2b70b62067454254e0aad857b79a17a9cf433696d88665c",
-  "notes": "無効SkinnedMeshRendererのSkin Quality警告とEmission無効Particleの最大粒子数計上を除外"
+  "sha256": "50d65e6541b4134ea93bb108e800e01e8357e64b72b26a53452978e98482c606",
+  "notes": "有効なClothとアバター内Rigidbodyの検出を追加"
 }
