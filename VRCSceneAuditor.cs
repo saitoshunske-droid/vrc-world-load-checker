@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.3.1  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.3.2  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.3.1";
+    public const string ToolVersion = "1.3.2";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -606,6 +606,7 @@ public class VRCSceneAuditor : EditorWindow
                 MeshFilter meshFilter = null;
                 bool hasEnabledMeshRenderer = false;
                 bool hasCanvas = false;
+                bool hasEnabledCanvas = false;
                 bool hasGraphicRaycaster = false;
 
                 foreach (Component component in componentBuffer)
@@ -665,10 +666,15 @@ public class VRCSceneAuditor : EditorWindow
                             "AnimatorのControllerがnull", prefix);
                     }
 
-                    if (component is Canvas) hasCanvas = true;
+                    Canvas canvasComponent = component as Canvas;
+                    if (canvasComponent != null)
+                    {
+                        hasCanvas = true;
+                        if (canvasComponent.enabled) hasEnabledCanvas = true;
+                    }
 
                     AudioSource audioSource = component as AudioSource;
-                    if (audioSource != null && audioSource.enabled &&
+                    if (audioSource != null && audioSource.enabled && go.activeInHierarchy &&
                         audioSource.playOnAwake && audioSource.clip == null)
                     {
                         AddIssue(brokenRef, go,
@@ -701,7 +707,7 @@ public class VRCSceneAuditor : EditorWindow
                     }
                 }
 
-                if (hasCanvas && !hasGraphicRaycaster)
+                if (hasEnabledCanvas && go.activeInHierarchy && !hasGraphicRaycaster)
                 {
                     AddIssue(brokenRef, go,
                         "CanvasにGraphicRaycasterがありません（UI入力が効かない疑い。表示専用なら問題なし）",
