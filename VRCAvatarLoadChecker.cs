@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.3.2
+// VRCAvatarLoadChecker.cs  v1.4.0
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.3.2";
+    public const string ToolVersion = "1.4.0";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -642,9 +642,12 @@ public class VRCAvatarLoadChecker : EditorWindow
                     continue;
                 }
 
-                if (c is Cloth)
+                Cloth cloth = c as Cloth;
+                if (cloth != null)
                 {
                     clothCount++;
+                    if (active && cloth.enabled)
+                        AddIssue("Clothが有効です（PhysBoneより重く、VRChatアバターでは通常使いません）: " + go.name, go);
                     continue;
                 }
                 if (c is Collider)
@@ -655,6 +658,8 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (c is Rigidbody)
                 {
                     rigidbodyCount++;
+                    if (active)
+                        AddIssue("アバター内にRigidbodyがあります（通常は不要で、意図しない物理挙動の原因になります）: " + go.name, go);
                     continue;
                 }
                 if (c is MeshFilter || c is Transform)
