@@ -1,6 +1,6 @@
 {
-  "version": "1.3.2",
+  "version": "1.4.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCSceneAuditor.cs",
-  "sha256": "9f309a6f8e10dd9cb989cbe01605539c51cf54593ca914e9346b7782d6a42d5f",
-  "notes": "無効CanvasのGraphicRaycaster警告と非アクティブAudioSourceの警告を除外"
+  "sha256": "364b109dad1bd50e49ef629c4f5d019b1f7efad439a123a7ec5ba931e10c59bf",
+  "notes": "localScaleに0があるオブジェクトと空白のみの名前の検出を追加"
 }
