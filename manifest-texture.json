@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCTextureAuditor.cs",
-  "sha256": "fd1107eec0093f872400e5773790c4bbe5243ae1124e5481bfc6a5b1bbf15631",
-  "notes": "Trilinearなのにミップマップ無し、Android上書きが本体より大きい場合の検出を追加"
+  "sha256": "fac91ccc0efe5b5394602ed9cda2661997a6b7f6b07dc33e2bffd11c1f5405e3",
+  "notes": "実効サイズ判定による誤検出削減、Trilinear・Android上書き検出、CSVにeffectiveMaxSize列を追加"
 }
