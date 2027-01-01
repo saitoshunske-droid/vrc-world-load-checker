@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.11.1
+// VRCWorldLoadChecker.cs  v3.11.2
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -40,7 +40,7 @@ public class VRCWorldLoadChecker : EditorWindow
         public int Slots;
     }
 
-    public const string ToolVersion = "3.11.1";
+    public const string ToolVersion = "3.11.2";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -487,14 +487,15 @@ public class VRCWorldLoadChecker : EditorWindow
                         break;
                     case Rigidbody rb:
                         rigidbodies++;
-                        if (!rb.isKinematic) rigidbodyNonKinematic++;
+                        // 非アクティブなRigidbodyは物理演算されないので、負荷判定の対象から外す
+                        if (active && !rb.isKinematic) rigidbodyNonKinematic++;
                         break;
                     case ParticleSystem ps:
                     {
                         particles++;
-                        particleMaxTotal += ps.main.maxParticles;
                         // Emissionが無効なら粒子が出ない（スクリプトからのEmitは対象外）ので問題候補にしない
                         bool emitting = ps.emission.enabled;
+                        if (emitting) particleMaxTotal += ps.main.maxParticles;
                         if (emitting && ps.noise.enabled) particleNoise++;
                         if (emitting && ps.trails.enabled) particleTrails++;
                         if (emitting && ps.subEmitters.enabled) particleSubEmitters++;
@@ -524,8 +525,8 @@ public class VRCWorldLoadChecker : EditorWindow
                     case AudioSource audio:
                         audioSources++;
                         if (audio.clip != null) uniqueAudioClips.Add(audio.clip);
-                        if (audio.spatialBlend < 0.01f) audio2d++;
-                        if (audio.playOnAwake) audioPlayOnAwake++;
+                        if (audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
+                        if (audio.enabled && audio.playOnAwake) audioPlayOnAwake++;
                         if (audio.enabled && audio.playOnAwake && audio.clip == null)
                         {
                             audioNoClipPlayOnAwake++;
