@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.4.0
+// VRCAvatarLoadChecker.cs  v1.4.1
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.4.0";
+    public const string ToolVersion = "1.4.1";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -294,19 +294,20 @@ public class VRCAvatarLoadChecker : EditorWindow
             "avatar-load-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv", "csv");
         if (string.IsNullOrEmpty(path)) return;
         StringBuilder sb = new StringBuilder();
-        sb.AppendLine("kind,tris,verts,active,enabled,label,bytes");
+        sb.AppendLine("kind,tris,verts,active,enabled,label,bytes,rendererType");
         for (int i = 0; i < _topRenderers.Count; i++)
         {
             RendererStat entry = _topRenderers[i];
             if (entry.Renderer == null) continue;
             string label = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
             sb.AppendLine("renderer," + entry.Tris + "," + entry.Verts + "," +
-                entry.Active + "," + entry.Enabled + ",\"" + label + "\",");
+                entry.Active + "," + entry.Enabled + ",\"" + label + "\",," +
+                entry.Renderer.GetType().Name);
         }
         for (int i = 0; i < _issues.Count; i++)
         {
             string label = _issues[i].Label.Replace("\"", "\"\"");
-            sb.AppendLine("issue,,,,,\"" + label + "\",");
+            sb.AppendLine("issue,,,,,\"" + label + "\",,");
         }
         for (int i = 0; i < _topTextures.Count; i++)
         {
@@ -314,7 +315,7 @@ public class VRCAvatarLoadChecker : EditorWindow
             if (texEntry.Tex == null) continue;
             string texLabel = (texEntry.Tex.name + " (" + texEntry.Tex.width +
                 "x" + texEntry.Tex.height + ")").Replace("\"", "\"\"");
-            sb.AppendLine("texture,,,,,\"" + texLabel + "\"," + texEntry.Bytes);
+            sb.AppendLine("texture,,,,,\"" + texLabel + "\"," + texEntry.Bytes + ",");
         }
         try
         {
