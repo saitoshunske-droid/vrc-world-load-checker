@@ -1,6 +1,6 @@
 {
-  "version": "3.11.1",
+  "version": "3.11.2",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "ed3ac736e402f315ea8588302e2dcd80ef8467b0f0038e896c2a31e8aded3efa",
-  "notes": "無効化ライト/Animator/Probe等の誤検出削減、重いParticleモジュール・Clip未設定PlayOnAwake・有効Camera複数検出、Top一覧スロット数とCSV列追加"
+  "sha256": "c34a626cf1a3dba2f619c430df352c0f32d3c90a82d95f64308bd6ab573c478b",
+  "notes": "非アクティブRigidbody・Emission無効Particle・無効AudioSourceを負荷判定から除外（誤検出削減）"
 }
