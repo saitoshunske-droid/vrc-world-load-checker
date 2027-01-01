@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCAvatarLoadChecker.cs",
-  "sha256": "50d65e6541b4134ea93bb108e800e01e8357e64b72b26a53452978e98482c606",
-  "notes": "有効なClothとアバター内Rigidbodyの検出を追加"
+  "sha256": "f323e918846b0d94dc074d107c27c43cb6304c46e9b1d1279d844b5b5b8cabd1",
+  "notes": "誤検出削減、Cloth・Rigidbody検出、CSVにrendererType列を追加"
 }
