@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.5.0
+// VRCTextureAuditor.cs  v1.5.1
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.5.0";
+    public const string ToolVersion = "1.5.1";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -689,6 +689,7 @@ public class VRCTextureAuditor : EditorWindow
         int androidOverrideCount = 0;
         int streamingCount = 0;
         int highAnisoCount = 0;
+        int crunchCount = 0;
         Dictionary<string, int> formatCounts = new Dictionary<string, int>();
         Dictionary<string, int> typeCounts = new Dictionary<string, int>();
         foreach (TextureInfo info in _textures)
@@ -701,6 +702,7 @@ public class VRCTextureAuditor : EditorWindow
             if (info.AndroidOverridden) androidOverrideCount++;
             if (info.HasImporter && info.StreamingMipmaps) streamingCount++;
             if (info.HasImporter && info.AnisoLevel >= 8) highAnisoCount++;
+            if (info.HasImporter && info.CrunchedCompression) crunchCount++;
             string formatName = info.Format.ToString();
             int count;
             if (!formatCounts.TryGetValue(formatName, out count)) count = 0;
@@ -740,7 +742,8 @@ public class VRCTextureAuditor : EditorWindow
             mipmapCount + " 件 / ミップマップ無し: " + (_textures.Count - mipmapCount) +
             " 件 / sRGB有効: " + srgbCount + " 件");
         sb.AppendLine("Android向け上書き設定あり: " + androidOverrideCount + " 件 / Streaming Mipmaps有効: " +
-            streamingCount + " 件 / Aniso 8以上: " + highAnisoCount + " 件");
+            streamingCount + " 件 / Aniso 8以上: " + highAnisoCount + " 件 / Crunch圧縮: " +
+            crunchCount + " 件");
         if (noImporterCount > 0)
         {
             sb.AppendLine("インポーターを取得できなかったもの: " + noImporterCount +
@@ -827,7 +830,7 @@ public class VRCTextureAuditor : EditorWindow
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("path,name,width,height,estimatedBytes,estimatedMB,format," +
-                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,filterMode,wrapMode,alphaIsTransparency,androidOverridden,androidMaxTextureSize,androidFormat,effectiveMaxSize,issueCount,issues");
+                "hasMipmap,readWrite,sRGB,maxTextureSize,textureType,streamingMipmaps,anisoLevel,filterMode,wrapMode,alphaIsTransparency,crunchedCompression,alphaSource,androidOverridden,androidMaxTextureSize,androidFormat,effectiveMaxSize,issueCount,issues");
             foreach (TextureInfo info in _textures)
             {
                 double megaBytes = info.Bytes / (1024.0 * 1024.0);
@@ -848,6 +851,8 @@ public class VRCTextureAuditor : EditorWindow
                 sb.Append(info.HasImporter ? info.FilterMode.ToString() : "").Append(",");
                 sb.Append(info.HasImporter ? info.WrapMode.ToString() : "").Append(",");
                 sb.Append(info.HasImporter ? (info.AlphaIsTransparency ? "true" : "false") : "").Append(",");
+                sb.Append(info.HasImporter ? (info.CrunchedCompression ? "true" : "false") : "").Append(",");
+                sb.Append(info.HasImporter ? info.AlphaSource.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? "true" : "false").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidMaxTextureSize.ToString() : "").Append(",");
                 sb.Append(info.AndroidOverridden ? info.AndroidFormat.ToString() : "").Append(",");
