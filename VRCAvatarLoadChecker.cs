@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.4.2
+// VRCAvatarLoadChecker.cs  v1.5.0
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.4.2";
+    public const string ToolVersion = "1.5.0";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -434,6 +434,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         int particleTrails = 0;
         int particleSubEmitters = 0;
         int audioNoClipPlayOnAwake = 0;
+        int cameraCount = 0;
+        int audioListenerCount = 0;
 
         HashSet<Mesh> uniqueMeshes = new HashSet<Mesh>();
         HashSet<Material> uniqueMaterials = new HashSet<Material>();
@@ -558,7 +560,11 @@ public class VRCAvatarLoadChecker : EditorWindow
                 {
                     animatorCount++;
                     if (active && animator.enabled &&
-                        animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
+                        animator.cullingMode == AnimatorCullingMode.AlwaysAnimate)
+                    {
+                        animatorAlways++;
+                        AddIssue("AnimatorのCulling ModeがAlways Animateです（画面外でも常時評価）: " + go.name, go);
+                    }
                     if (animator.runtimeAnimatorController != null)
                     {
                         int layers = animator.layerCount;
@@ -662,6 +668,22 @@ public class VRCAvatarLoadChecker : EditorWindow
                     rigidbodyCount++;
                     if (active)
                         AddIssue("アバター内にRigidbodyがあります（通常は不要で、意図しない物理挙動の原因になります）: " + go.name, go);
+                    continue;
+                }
+                Camera avatarCamera = c as Camera;
+                if (avatarCamera != null)
+                {
+                    cameraCount++;
+                    if (active && avatarCamera.enabled)
+                        AddIssue("アバター内にCameraがあります（意図しない描画の原因になります）: " + go.name, go);
+                    continue;
+                }
+                AudioListener avatarListener = c as AudioListener;
+                if (avatarListener != null)
+                {
+                    audioListenerCount++;
+                    if (active && avatarListener.enabled)
+                        AddIssue("アバター内にAudioListenerがあります（音の聞こえ方がおかしくなる原因）: " + go.name, go);
                     continue;
                 }
                 if (c is MeshFilter || c is Transform)
@@ -878,7 +900,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         sb.AppendLine("ParticleSystem: " + particleSystems + "（最大粒子数合計 " + particleMaxTotal.ToString("N0") + " / Collision有効（放出中のみ） " + particleCollision +
             " / Noise " + particleNoise + " / Trails " + particleTrails +
             " / SubEmitters " + particleSubEmitters + "）");
-        sb.AppendLine("ライト: " + lights + "（有効かつアクティブで影あり " + shadowLights + "）");
+        sb.AppendLine("ライト: " + lights + "（有効かつアクティブで影あり " + shadowLights + "）" +
+            " / Camera: " + cameraCount + " / AudioListener: " + audioListenerCount);
         sb.AppendLine("Missing Script: " + missingScripts);
         sb.AppendLine();
         sb.AppendLine("[目安ランク内訳] 総合 " + rankName + " ※公式基準の完全再現ではありません");
@@ -894,6 +917,8 @@ public class VRCAvatarLoadChecker : EditorWindow
         if (physBoneCount > 16) sb.AppendLine("- PhysBoneが多い。髪・服のチェーン統合を検討");
         if (contactSenders + contactReceivers > 64) sb.AppendLine("- Contactが多い。不要なSender/Receiverの整理を検討");
         if (lights > 0) sb.AppendLine("- アバター内のライトはランクと負荷の両面で不利。原則外す");
+        if (cameraCount > 0) sb.AppendLine("- アバター内にCameraがある。意図した用途でなければ外す");
+        if (audioListenerCount > 0) sb.AppendLine("- アバター内にAudioListenerがある。原則外す");
         if (missingScripts > 0) sb.AppendLine("- Missing Scriptがある。納品物にスクリプトが欠けていないか確認");
         if (nullBoneRefs > 0) sb.AppendLine("- nullのボーン参照がある。ボーンの削除・差し替えで参照が切れていないか確認");
         if (particleCollision > 0) sb.AppendLine("- Particle Collision有効なParticleSystemがある。アバターでは原則切る方向で確認");
