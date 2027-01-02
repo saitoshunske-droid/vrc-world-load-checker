@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCAvatarLoadChecker.cs",
-  "sha256": "c30240dc8f92f8650bb34a78e9c88a557ffe6d510f1d68d8b68d954c82648ba4",
-  "notes": "アバター内Camera・AudioListener、Animator Always Animateの検出を追加"
+  "sha256": "a1182864b0a4d9fb979e89e15a1c0ff17ba717a0c4924ca3f8c5de57cbee78ce",
+  "notes": "CSVに対象名・型名列を追加"
 }
