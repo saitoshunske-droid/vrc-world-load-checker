@@ -1,6 +1,6 @@
 {
-  "version": "1.4.2",
+  "version": "1.5.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCSceneAuditor.cs",
-  "sha256": "c6fb131e0e148f15d8937cbd942ec42e159a5ec4fb4fc34201da0c0bcd417836",
-  "notes": "非アクティブなオブジェクトのマテリアル・メッシュnull警告を除外"
+  "sha256": "b6ed62719ea8b85e66abe0fac1a0595f4973cc148146a10246f2eec3e5afc58a",
+  "notes": "位置・スケールのNaN/Infinity、ScreenSpaceOverlay Canvasの検出を追加"
 }
