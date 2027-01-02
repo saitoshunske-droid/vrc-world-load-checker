@@ -1,6 +1,6 @@
 {
-  "version": "3.12.2",
+  "version": "3.13.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "2d1409de6e1d6917ca7c23a96eee62ba6d4f3102756339dd8e9b4c6f619d64b2",
-  "notes": "影ポリゴンのLOD二重計上を修正、非アクティブなParticle・Audio・Animatorの集計を除外"
+  "sha256": "911138790c36cc8d4c2053ef7c4c3ba92cfe1a1694052ca19ee2797916bda555",
+  "notes": "影解像度が大きいライト、Convexでもメッシュが重いMeshColliderの検出を追加"
 }
