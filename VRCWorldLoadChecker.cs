@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.12.2
+// VRCWorldLoadChecker.cs  v3.13.0
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -41,7 +41,7 @@ public class VRCWorldLoadChecker : EditorWindow
         public int Slots;
     }
 
-    public const string ToolVersion = "3.12.2";
+    public const string ToolVersion = "3.13.0";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -316,6 +316,7 @@ public class VRCWorldLoadChecker : EditorWindow
         int audioNoClipPlayOnAwake = 0, enabledCameras = 0, directionalRealtimeEnabled = 0;
         int rigidbodyNonKinematic = 0;
         int rigidbodyContinuous = 0;
+        int shadowHighResLights = 0, heavyConvexMeshColliders = 0;
         long particleMaxTotal = 0;
         long skinnedBones = 0, blendShapes = 0;
         long drawCallEstimate = 0;
@@ -470,6 +471,13 @@ public class VRCWorldLoadChecker : EditorWindow
                             {
                                 _issues.Add(($"影ありRealtimeライト: {light.name}", light.gameObject));
                             }
+                            // shadowCustomResolutionは0で品質設定任せ。明示指定が大きいと影描画が重くなる
+                            if (lightOn && light.shadowCustomResolution >= 2048)
+                            {
+                                shadowHighResLights++;
+                                if (_issues.Count < 200)
+                                    _issues.Add(($"影解像度が大きいライト ({light.shadowCustomResolution}px): {light.name}", light.gameObject));
+                            }
                         }
                         break;
                     }
@@ -485,6 +493,22 @@ public class VRCWorldLoadChecker : EditorWindow
                                 if (active && col.enabled && _issues.Count < 200)
                                 {
                                     _issues.Add(($"非Convex MeshCollider: {mc.name}", mc.gameObject));
+                                }
+                            }
+                            else if (active && col.enabled && mc.sharedMesh != null)
+                            {
+                                // Convexでも元のメッシュが重いと衝突判定のコストが上がる
+                                long colliderTris = 0;
+                                for (int si = 0; si < mc.sharedMesh.subMeshCount; si++)
+                                {
+                                    if (mc.sharedMesh.GetTopology(si) == MeshTopology.Triangles)
+                                        colliderTris += mc.sharedMesh.GetIndexCount(si) / 3;
+                                }
+                                if (colliderTris > 10000)
+                                {
+                                    heavyConvexMeshColliders++;
+                                    if (_issues.Count < 200)
+                                        _issues.Add(($"Convexでもメッシュが重いMeshCollider ({colliderTris:N0} tris): {mc.name}", mc.gameObject));
                                 }
                             }
                         }
@@ -821,10 +845,12 @@ public class VRCWorldLoadChecker : EditorWindow
         sb.AppendLine("[ライト・反射]");
         sb.AppendLine($"ライト合計 {lights}（有効かつアクティブ {lightsEnabled}） (Realtime {realtimeLights} / Mixed {mixedLights} / Baked {bakedLights})");
         sb.AppendLine($"影ありライト: {shadowLights}（有効かつアクティブ {shadowLightsEnabled}）");
+        if (shadowHighResLights > 0) sb.AppendLine($"影解像度2048px以上のライト: {shadowHighResLights}");
         sb.AppendLine($"ReflectionProbe: {reflectionProbes}（うち有効なRealtime {realtimeProbes} / 有効分の最大解像度 {probeMaxResolution}px）");
         sb.AppendLine();
         sb.AppendLine("[物理・その他]");
         sb.AppendLine($"Collider: {colliders:N0} (MeshCollider {meshColliders} / 非Convex {nonConvexMeshColliders} / Trigger {triggerColliders})");
+        if (heavyConvexMeshColliders > 0) sb.AppendLine($"Convexでもメッシュが重いMeshCollider (10000 tris超): {heavyConvexMeshColliders}");
         sb.AppendLine($"Rigidbody: {rigidbodies:N0}（非Kinematic {rigidbodyNonKinematic:N0} / Continuous系 {rigidbodyContinuous:N0}）/ Joint: {joints:N0} / Cloth: {cloths:N0}");
         sb.AppendLine($"ParticleSystem: {particles:N0}（最大粒子数合計 {particleMaxTotal:N0} / Collision有効 {particleCollision:N0} / Noise {particleNoise:N0} / Trails {particleTrails:N0} / SubEmitters {particleSubEmitters:N0}）");
         sb.AppendLine($"AudioSource: {audioSources:N0}（2D {audio2d} / PlayOnAwake {audioPlayOnAwake} / Clip未設定PlayOnAwake {audioNoClipPlayOnAwake}）/ ユニーククリップ: {uniqueAudioClips.Count:N0} (推定 {audioBytes / (1024f * 1024f):F1} MB, 合計 {audioSeconds:F0} 秒)");
