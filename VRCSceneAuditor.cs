@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.4.2  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.5.0  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.2";
+    public const string ToolVersion = "1.5.0";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -591,6 +591,17 @@ public class VRCSceneAuditor : EditorWindow
                         + ")。法線・面の向きが反転する場合があります", prefix);
                 }
                 Vector3 position = t.position;
+                if (float.IsNaN(position.x) || float.IsNaN(position.y) || float.IsNaN(position.z)
+                    || float.IsInfinity(position.x) || float.IsInfinity(position.y)
+                    || float.IsInfinity(position.z)
+                    || float.IsNaN(scale.x) || float.IsNaN(scale.y) || float.IsNaN(scale.z)
+                    || float.IsInfinity(scale.x) || float.IsInfinity(scale.y)
+                    || float.IsInfinity(scale.z))
+                {
+                    AddIssue(brokenRef, go,
+                        "位置またはスケールにNaN/Infinityが含まれています（表示・判定が壊れる原因）",
+                        prefix);
+                }
                 float distance = position.magnitude;
                 if (distance > FarDistance)
                 {
@@ -689,6 +700,13 @@ public class VRCSceneAuditor : EditorWindow
                     {
                         hasCanvas = true;
                         if (canvasComponent.enabled) hasEnabledCanvas = true;
+                        if (canvasComponent.enabled && go.activeInHierarchy
+                            && canvasComponent.renderMode == RenderMode.ScreenSpaceOverlay)
+                        {
+                            AddIssue(brokenRef, go,
+                                "ScreenSpaceOverlay Canvas（VRでは表示されません。WorldSpaceへの変更を検討）",
+                                prefix);
+                        }
                     }
 
                     AudioSource audioSource = component as AudioSource;
