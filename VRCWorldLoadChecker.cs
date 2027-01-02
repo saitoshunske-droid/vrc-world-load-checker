@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.12.1
+// VRCWorldLoadChecker.cs  v3.12.2
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -37,10 +37,11 @@ public class VRCWorldLoadChecker : EditorWindow
         public bool Active;
         public bool Enabled;
         public bool ShadowsOnly;
+        public bool CastsShadow;
         public int Slots;
     }
 
-    public const string ToolVersion = "3.12.1";
+    public const string ToolVersion = "3.12.2";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -369,7 +370,7 @@ public class VRCWorldLoadChecker : EditorWindow
                     meshFilter != null ? meshFilter.sharedMesh : null, active,
                     uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                     materialSlots, rendererStats, meshCache, _issues, drawCallEntries,
-                    ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
+                    ref shadowCasters, ref batchingStaticRenderers, ref transparentSlots, ref disabledRenderers);
             }
 
             foreach (Component c in componentBuffer)
@@ -396,7 +397,7 @@ public class VRCWorldLoadChecker : EditorWindow
                         AccumulateRenderer(smr, smr.sharedMesh, active,
                             uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                             materialSlots, rendererStats, meshCache, _issues, drawCallEntries,
-                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
+                            ref shadowCasters, ref batchingStaticRenderers, ref transparentSlots, ref disabledRenderers);
                         break;
                     }
                     case Renderer genericRenderer:
@@ -409,7 +410,8 @@ public class VRCWorldLoadChecker : EditorWindow
                         {
                             particleRenderers++;
                             var psys = go.GetComponent<ParticleSystem>();
-                            if (psys != null) estTris = (long)psys.main.maxParticles * 2;
+                            if (psys != null && active && genericRenderer.enabled)
+                                estTris = (long)psys.main.maxParticles * 2;
                             particleTrisEstimate += estTris;
                         }
                         else if (genericRenderer is SpriteRenderer sprite)
@@ -422,7 +424,7 @@ public class VRCWorldLoadChecker : EditorWindow
                         AccumulateRenderer(genericRenderer, null, active,
                             uniqueMeshes, uniqueMaterials, uniqueShaders, uniqueTextures,
                             materialSlots, rendererStats, meshCache, _issues, drawCallEntries,
-                            ref shadowCasters, ref batchingStaticRenderers, ref shadowCasterTris, ref transparentSlots, ref disabledRenderers);
+                            ref shadowCasters, ref batchingStaticRenderers, ref transparentSlots, ref disabledRenderers);
                         if (estTris > 0)
                         {
                             rendererStats.Add(new RendererStat
@@ -433,6 +435,7 @@ public class VRCWorldLoadChecker : EditorWindow
                                 Active = active,
                                 Enabled = genericRenderer.enabled,
                                 ShadowsOnly = genericRenderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly,
+                                CastsShadow = genericRenderer.shadowCastingMode != ShadowCastingMode.Off,
                                 Slots = genericRenderer.sharedMaterials.Length,
                             });
                         }
@@ -502,8 +505,9 @@ public class VRCWorldLoadChecker : EditorWindow
                     case ParticleSystem ps:
                     {
                         particles++;
-                        // Emissionが無効なら粒子が出ない（スクリプトからのEmitは対象外）ので問題候補にしない
-                        bool emitting = ps.emission.enabled;
+                        // Emissionが無効・非アクティブなら粒子が出ない（スクリプトからのEmitは対象外）ので
+                        // 問題候補と最大粒子数の合計には入れない
+                        bool emitting = active && ps.emission.enabled;
                         if (emitting) particleMaxTotal += ps.main.maxParticles;
                         if (emitting && ps.noise.enabled) particleNoise++;
                         if (emitting && ps.trails.enabled) particleTrails++;
@@ -534,9 +538,9 @@ public class VRCWorldLoadChecker : EditorWindow
                     case AudioSource audio:
                         audioSources++;
                         if (audio.clip != null) uniqueAudioClips.Add(audio.clip);
-                        if (audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
-                        if (audio.enabled && audio.playOnAwake) audioPlayOnAwake++;
-                        if (audio.enabled && audio.playOnAwake && audio.clip == null)
+                        if (active && audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
+                        if (active && audio.enabled && audio.playOnAwake) audioPlayOnAwake++;
+                        if (active && audio.enabled && audio.playOnAwake && audio.clip == null)
                         {
                             audioNoClipPlayOnAwake++;
                             if (active && _issues.Count < 200)
@@ -553,9 +557,9 @@ public class VRCWorldLoadChecker : EditorWindow
                         break;
                     case Animator animator:
                         animators++;
-                        if (animator.enabled &&
+                        if (active && animator.enabled &&
                             animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
-                        if (animator.enabled && animator.runtimeAnimatorController == null)
+                        if (active && animator.enabled && animator.runtimeAnimatorController == null)
                         {
                             animatorNoController++;
                             if (active && _issues.Count < 200)
@@ -662,6 +666,14 @@ public class VRCWorldLoadChecker : EditorWindow
             }
             trisActive += stat.Tris;
             vertsActive += stat.Verts;
+            // 影描画のtrisもLOD0（とLOD外）だけを数える。LOD1以降まで足すと二重計上になる。
+            // Particle/Sprite等の推定trisは従来どおり影分には入れない
+            if (stat.Enabled && stat.CastsShadow &&
+                (stat.Renderer is MeshRenderer || stat.Renderer is SkinnedMeshRenderer) &&
+                (!lodOtherRenderers.Contains(stat.Renderer) || lod0Renderers.Contains(stat.Renderer)))
+            {
+                shadowCasterTris += stat.Tris;
+            }
             // LOD配下はLOD0だけが近距離で描かれる想定。LOD外は常時描画として計上。
             // 無効化されたRendererは描かれないので近距離推定から外す
             if (stat.Enabled && !stat.ShadowsOnly &&
@@ -892,7 +904,6 @@ public class VRCWorldLoadChecker : EditorWindow
         List<(Renderer renderer, int slots)> drawCallEntries,
         ref int shadowCasters,
         ref int batchingStaticRenderers,
-        ref long shadowCasterTris,
         ref long transparentSlots,
         ref int disabledRenderers)
     {
@@ -955,11 +966,6 @@ public class VRCWorldLoadChecker : EditorWindow
             }
         }
 
-        if (active && renderer.enabled && renderer.shadowCastingMode != ShadowCastingMode.Off)
-        {
-            shadowCasterTris += cached.tris;
-        }
-
         rendererStats.Add(new RendererStat
         {
             Renderer = renderer,
@@ -968,6 +974,7 @@ public class VRCWorldLoadChecker : EditorWindow
             Active = active,
             Enabled = renderer.enabled,
             ShadowsOnly = renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly,
+            CastsShadow = renderer.shadowCastingMode != ShadowCastingMode.Off,
             Slots = materials.Length,
         });
     }
