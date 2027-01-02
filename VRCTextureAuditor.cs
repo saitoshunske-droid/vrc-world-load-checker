@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.4.2
+// VRCTextureAuditor.cs  v1.5.0
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.2";
+    public const string ToolVersion = "1.5.0";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -67,6 +67,8 @@ public class VRCTextureAuditor : EditorWindow
         public FilterMode FilterMode;
         public TextureWrapMode WrapMode;
         public bool AlphaIsTransparency;
+        public bool CrunchedCompression;
+        public TextureImporterAlphaSource AlphaSource;
         public bool AndroidOverridden;
         public int AndroidMaxTextureSize;
         public TextureImporterFormat AndroidFormat;
@@ -384,6 +386,8 @@ public class VRCTextureAuditor : EditorWindow
             info.FilterMode = importer.filterMode;
             info.WrapMode = importer.wrapMode;
             info.AlphaIsTransparency = importer.alphaIsTransparency;
+            info.CrunchedCompression = importer.crunchedCompression;
+            info.AlphaSource = importer.alphaSource;
             TextureImporterPlatformSettings android =
                 importer.GetPlatformTextureSettings("Android");
             if (android != null && android.overridden)
@@ -403,6 +407,8 @@ public class VRCTextureAuditor : EditorWindow
             info.FilterMode = FilterMode.Bilinear;
             info.WrapMode = TextureWrapMode.Clamp;
             info.AlphaIsTransparency = false;
+            info.CrunchedCompression = false;
+            info.AlphaSource = TextureImporterAlphaSource.FromInput;
         }
         return info;
     }
@@ -567,6 +573,23 @@ public class VRCTextureAuditor : EditorWindow
                     "Spriteでアルファを持つ形式 (" + info.Format +
                     ") ですがAlpha is Transparencyが無効です。" +
                     "透明部分の縁に色がにじむ場合があります（要確認）");
+            }
+
+            // Crunch圧縮はダウンロードサイズを減らす代わりにロード時の展開コストと品質劣化がある
+            if (info.CrunchedCompression)
+            {
+                AddIssue(info, "Crunch圧縮",
+                    "Crunch圧縮が有効です。ロード時間の増加や画質劣化の可能性があるため、" +
+                    "意図した設定か確認してください（要確認）");
+            }
+
+            // アルファを使わないのにアルファ付き形式だと、その分メモリを余分に使う疑い
+            if (info.AlphaSource == TextureImporterAlphaSource.None &&
+                effectiveMaxDim >= 256 && HasAlphaFormat(info.Format))
+            {
+                AddIssue(info, "アルファ未使用の疑い",
+                    "Alpha SourceがNoneですがアルファを持つ形式 (" + info.Format +
+                    ") です。アルファが不要ならRGB系の圧縮形式でメモリを減らせる場合があります（要確認）");
             }
         }
     }
