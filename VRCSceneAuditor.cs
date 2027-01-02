@@ -1,4 +1,4 @@
-// VRCSceneAuditor.cs  v1.4.1  (Nautilus-II)
+// VRCSceneAuditor.cs  v1.4.2  (Nautilus-II)
 // VRChatワールドのシーンの整理・健全性を点検するためのEditor拡張。
 // 負荷（ポリゴン数など）ではなく、Missing Script・空オブジェクト・命名の乱れ・
 // 深すぎる階層・参照切れの疑いといった「散らかり」を見つけるためのもの。
@@ -18,7 +18,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCSceneAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.1";
+    public const string ToolVersion = "1.4.2";
 
     private const string ManifestUrlKey = "VRCSceneAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-scene.json";
@@ -646,13 +646,15 @@ public class VRCSceneAuditor : EditorWindow
                     }
 
                     SkinnedMeshRenderer skinned = component as SkinnedMeshRenderer;
-                    if (skinned != null && skinned.enabled && skinned.sharedMesh == null)
+                    if (skinned != null && skinned.enabled && go.activeInHierarchy
+                        && skinned.sharedMesh == null)
                     {
                         AddIssue(brokenRef, go, "SkinnedMeshRendererのメッシュがnull", prefix);
                     }
 
                     MeshCollider meshCollider = component as MeshCollider;
-                    if (meshCollider != null && meshCollider.enabled && meshCollider.sharedMesh == null)
+                    if (meshCollider != null && meshCollider.enabled && go.activeInHierarchy
+                        && meshCollider.sharedMesh == null)
                     {
                         AddIssue(brokenRef, go, "MeshColliderのメッシュがnull", prefix);
                     }
@@ -740,7 +742,8 @@ public class VRCSceneAuditor : EditorWindow
                     AddIssue(udonDuplicate, go,
                         "UdonBehaviourが " + udonHere + " 個付いています", prefix);
                 }
-                if (meshFilter != null && hasEnabledMeshRenderer && meshFilter.sharedMesh == null)
+                if (meshFilter != null && hasEnabledMeshRenderer && go.activeInHierarchy
+                    && meshFilter.sharedMesh == null)
                 {
                     AddIssue(brokenRef, go,
                         "MeshFilterのメッシュがnull（MeshRendererあり）", prefix);
@@ -960,8 +963,8 @@ public class VRCSceneAuditor : EditorWindow
     private void CheckMaterials(Renderer renderer, GameObject go, string prefix, Category category)
     {
         string rendererType = renderer.GetType().Name;
-        // SpriteMaskはマテリアルを持たないのが通常。無効化されたRendererは描かれないので対象外
-        if (rendererType == "SpriteMask" || !renderer.enabled) return;
+        // SpriteMaskはマテリアルを持たないのが通常。無効化・非アクティブのRendererは描かれないので対象外
+        if (rendererType == "SpriteMask" || !renderer.enabled || !go.activeInHierarchy) return;
         Material[] materials = renderer.sharedMaterials;
         if (materials == null || materials.Length == 0)
         {
