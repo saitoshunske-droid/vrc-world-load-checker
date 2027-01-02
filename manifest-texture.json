@@ -1,6 +1,6 @@
 {
-  "version": "1.4.2",
+  "version": "1.5.0",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCTextureAuditor.cs",
-  "sha256": "361c8c5cab98056cee696f0131c3c4d6cd4dfa5ac2628f0ecae78fcf7f075313",
-  "notes": "非圧縮・Read/Write・2の累乗でない判定を実効サイズ基準にし誤検出を削減"
+  "sha256": "95c618498c7ee664643a19a29cd5cd9f289bd079f90bdcba824ecbb3354f3758",
+  "notes": "Crunch圧縮・アルファ未使用の疑いの検出を追加"
 }
