@@ -1,4 +1,4 @@
-// VRCAvatarLoadChecker.cs  v1.4.1
+// VRCAvatarLoadChecker.cs  v1.4.2
 // Nautilus-II
 // VRChatアバターの負荷を集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Avatar Load Checker
@@ -29,7 +29,7 @@ using UnityEngine.SceneManagement;
 
 public class VRCAvatarLoadChecker : EditorWindow
 {
-    public const string ToolVersion = "1.4.1";
+    public const string ToolVersion = "1.4.2";
 
     private const string ManifestUrlKey = "VRCAvatarLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-avatar.json";
@@ -518,7 +518,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                     {
                         AddIssue("Update When Offscreenが有効なSkinnedMeshRenderer（常時スキニング）: " + go.name, go);
                     }
-                    if (smr.rootBone == null)
+                    if (active && smr.enabled && smr.rootBone == null)
                     {
                         AddIssue("Root Boneが未設定のSkinnedMeshRenderer: " + go.name, go);
                     }
@@ -557,7 +557,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (animator != null)
                 {
                     animatorCount++;
-                    if (animator.enabled &&
+                    if (active && animator.enabled &&
                         animator.cullingMode == AnimatorCullingMode.AlwaysAnimate) animatorAlways++;
                     if (animator.runtimeAnimatorController != null)
                     {
@@ -568,7 +568,7 @@ public class VRCAvatarLoadChecker : EditorWindow
                         if (layers > animatorLayersMax) animatorLayersMax = layers;
                         if (parameters > animatorParamsMax) animatorParamsMax = parameters;
                     }
-                    else if (animator.enabled)
+                    else if (active && animator.enabled)
                     {
                         AddIssue("AnimatorControllerが未設定のAnimator: " + go.name, go);
                     }
@@ -591,8 +591,9 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (ps != null)
                 {
                     particleSystems++;
-                    // Emissionが無効なら粒子が出ない（スクリプトからのEmitは対象外）ので問題候補にしない
-                    bool emitting = ps.emission.enabled;
+                    // Emissionが無効・非アクティブ（トグル出し分け想定）なら粒子が出ないので
+                    // 問題候補と最大粒子数の合計には入れない。ランク用の個数は合計のまま
+                    bool emitting = active && ps.emission.enabled;
                     if (emitting && ps.noise.enabled) particleNoise++;
                     if (emitting && ps.trails.enabled) particleTrails++;
                     if (emitting && ps.subEmitters.enabled) particleSubEmitters++;
@@ -622,8 +623,8 @@ public class VRCAvatarLoadChecker : EditorWindow
                 if (audio != null)
                 {
                     audioSources++;
-                    if (audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
-                    if (audio.enabled && audio.playOnAwake && audio.clip == null)
+                    if (active && audio.enabled && audio.spatialBlend < 0.01f) audio2d++;
+                    if (active && audio.enabled && audio.playOnAwake && audio.clip == null)
                     {
                         audioNoClipPlayOnAwake++;
                         AddIssue("PlayOnAwakeなのにAudioClipが未設定: " + go.name, go);
