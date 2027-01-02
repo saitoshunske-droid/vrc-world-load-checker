@@ -1,6 +1,6 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCSceneAuditor.cs",
-  "sha256": "26b9d8d67cd20fa79eccd23ed88a37572ee701496c127401262982bd77eeee90",
-  "notes": "誤検出削減、スケール0・空白名検出、CSVに対象名・型名列を追加"
+  "sha256": "c6fb131e0e148f15d8937cbd942ec42e159a5ec4fb4fc34201da0c0bcd417836",
+  "notes": "非アクティブなオブジェクトのマテリアル・メッシュnull警告を除外"
 }
