@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCTextureAuditor.cs",
-  "sha256": "95c618498c7ee664643a19a29cd5cd9f289bd079f90bdcba824ecbb3354f3758",
-  "notes": "Crunch圧縮・アルファ未使用の疑いの検出を追加"
+  "sha256": "02ef4e9bf6af94356be59051617e91180ca6269fc3db7984aafb18fa51942aeb",
+  "notes": "CSVにcrunchedCompression・alphaSource列、レポート内訳にCrunch件数を追加"
 }
