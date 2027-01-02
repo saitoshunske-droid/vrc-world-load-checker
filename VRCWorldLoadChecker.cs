@@ -1,4 +1,4 @@
-// VRCWorldLoadChecker.cs  v3.13.0
+// VRCWorldLoadChecker.cs  v3.13.1
 // VRChatワールドの負荷をシーン全体で集計し、重いオブジェクトを特定するためのEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > World Load Checker
 // Unity 2022.3 / VRChat SDK 3 (Worlds) 想定。SDKへの直接依存はない（型名で判定）。
@@ -41,7 +41,7 @@ public class VRCWorldLoadChecker : EditorWindow
         public int Slots;
     }
 
-    public const string ToolVersion = "3.13.0";
+    public const string ToolVersion = "3.13.1";
     private const string ManifestUrlKey = "VRCWorldLoadChecker.ManifestUrl";
     private const string DefaultManifestUrl =
         "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest.json";
@@ -1259,12 +1259,12 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("tris,verts,active,enabled,shadowsOnly,slots,rendererType,path");
+        sb.AppendLine("tris,verts,active,enabled,shadowsOnly,castsShadow,slots,rendererType,path");
         foreach (var entry in _topRenderers)
         {
             if (entry.Renderer == null) continue;
             string objPath = GetPath(entry.Renderer.transform).Replace("\"", "\"\"");
-            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},{entry.ShadowsOnly},{entry.Slots},{entry.Renderer.GetType().Name},\"{objPath}\"");
+            sb.AppendLine($"{entry.Tris},{entry.Verts},{entry.Active},{entry.Enabled},{entry.ShadowsOnly},{entry.CastsShadow},{entry.Slots},{entry.Renderer.GetType().Name},\"{objPath}\"");
         }
         try
         {
@@ -1285,12 +1285,14 @@ public class VRCWorldLoadChecker : EditorWindow
         if (string.IsNullOrEmpty(path)) return;
 
         var sb = new StringBuilder();
-        sb.AppendLine("label,targetName,targetType");
+        sb.AppendLine("no,label,targetName,targetType");
+        int issueNo = 0;
         foreach (var (label, target) in _issues)
         {
+            issueNo++;
             string targetName = target != null ? target.name.Replace("\"", "\"\"") : "";
             string targetType = target != null ? target.GetType().Name : "";
-            sb.AppendLine("\"" + label.Replace("\"", "\"\"") + "\",\"" +
+            sb.AppendLine(issueNo + ",\"" + label.Replace("\"", "\"\"") + "\",\"" +
                 targetName + "\"," + targetType);
         }
         try
