@@ -1,4 +1,4 @@
-// VRCTextureAuditor.cs  v1.4.1
+// VRCTextureAuditor.cs  v1.4.2
 // Nautilus-II
 // プロジェクト内（Assets配下）のテクスチャを走査し、メモリ使用量と設定の問題候補を一覧化するEditor拡張。
 // 使い方: Assets/Editor フォルダに入れて、メニュー Tools > Nautilus-II > Texture Auditor
@@ -28,7 +28,7 @@ using UnityEngine.Profiling;
 
 public class VRCTextureAuditor : EditorWindow
 {
-    public const string ToolVersion = "1.4.1";
+    public const string ToolVersion = "1.4.2";
 
     private const string ManifestUrlKey = "VRCTextureAuditor.ManifestUrl";
     private const string DefaultManifestUrl = "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/manifest-texture.json";
@@ -421,15 +421,17 @@ public class VRCTextureAuditor : EditorWindow
                 ")。VRChat向けでは縮小を検討してください");
         }
 
-        // 小さいテクスチャの非圧縮は影響が小さいので、最大辺256px以上を対象にする
-        if (maxDim >= 256 && IsUncompressedFormat(info.Format))
+        // 小さいテクスチャの非圧縮は影響が小さいので、実効最大辺256px以上を対象にする
+        // （maxTextureSizeで縮小される分は実効サイズで判定し、誤検出を減らす）
+        if (effectiveMaxDim >= 256 && IsUncompressedFormat(info.Format))
         {
             AddIssue(info, "非圧縮",
                 "圧縮されていない形式です (" + info.Format +
                 ")。圧縮形式にするとメモリを大きく減らせる可能性があります");
         }
 
-        if (info.IsReadable)
+        // 小さいテクスチャはRead/Writeの二重保持でも影響が小さいので、実効最大辺256px以上を対象にする
+        if (info.IsReadable && effectiveMaxDim >= 256)
         {
             AddIssue(info, "Read/Write有効",
                 "Read/Writeが有効です。CPU側にもコピーが保持され、メモリ使用量が増えます" +
@@ -450,7 +452,8 @@ public class VRCTextureAuditor : EditorWindow
                 "（UI用途では意図的な場合があります）");
         }
 
-        if (!isUiLike && (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
+        if (!isUiLike && maxDim >= 128 &&
+            (!IsPowerOfTwo(info.Width) || !IsPowerOfTwo(info.Height)))
         {
             AddIssue(info, "2の累乗でない",
                 "解像度が2の累乗ではありません (" + info.Width + "x" + info.Height +
@@ -500,7 +503,9 @@ public class VRCTextureAuditor : EditorWindow
                     "Android向け上書きのmaxTextureSize (" + info.AndroidMaxTextureSize +
                     ") が2048を超えています。Quest向けでは縮小を検討してください");
             }
-            if (info.AndroidOverridden && maxDim >= 256 &&
+            int androidEffectiveMaxDim = (info.AndroidOverridden && info.AndroidMaxTextureSize > 0)
+                ? Math.Min(maxDim, info.AndroidMaxTextureSize) : maxDim;
+            if (info.AndroidOverridden && androidEffectiveMaxDim >= 256 &&
                 IsUncompressedImporterFormat(info.AndroidFormat))
             {
                 AddIssue(info, "Android上書きが非圧縮",
