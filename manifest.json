@@ -1,6 +1,6 @@
 {
-  "version": "3.13.0",
+  "version": "3.13.1",
   "url": "https://raw.githubusercontent.com/saitoshunske-droid/vrc-world-load-checker/main/VRCWorldLoadChecker.cs",
-  "sha256": "911138790c36cc8d4c2053ef7c4c3ba92cfe1a1694052ca19ee2797916bda555",
-  "notes": "影解像度が大きいライト、Convexでもメッシュが重いMeshColliderの検出を追加"
+  "sha256": "3508a54942f1342391ba3d47959bf6edb48398843a0c71a58c3a3d50e465c933",
+  "notes": "Top一覧CSVにcastsShadow列、気になる点CSVにno列を追加"
 }
